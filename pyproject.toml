@@ -11,7 +11,7 @@ dependencies = [
   "jinja2==3.1.6",
   "pandas==3.1.1",
   "plotly==7.2.0",
-  "sse-starlette==3.6.0",
+  "sse-starlette==3.7.1",
   "uvicorn==0.54.0",
 ]
 
