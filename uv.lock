@@ -16,7 +16,7 @@ resolution-markers = [
 
 [[package]]
 name = "a2a-sdk"
-version = "1.2.2"
+version = "1.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "culsans", marker = "python_full_version < '3.13'" },
@@ -28,9 +28,9 @@ dependencies = [
     { name = "protobuf" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a8/35/55b15fd6467ed4e40860badd5fd2040dd4612f879c98a9c196f5ee4349c9/a2a_sdk-1.2.2.tar.gz", hash = "sha256:09be001a90fae9634d54041471feca1014201ec22f7107f0883309a2b4027a15", size = 431163, upload-time = "2026-10-05T09:50:44.569Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/01/3d/215dbe548f197c3d87dcb334569c5e0c16219e546e767966e234e7f5d377/a2a_sdk-1.4.0.tar.gz", hash = "sha256:14f642a58374badc9054b668fd9bc0915eb4a60454a35854de7712f852e45770", size = 466558, upload-time = "2026-11-30T11:00:58.135Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/25/ce/1f00b7f1cd5691b78045e495d7c46af810557414695cf68b1847e2b5e25d/a2a_sdk-1.2.2-py3-none-any.whl", hash = "sha256:f2aa9692f3e3034f58ebff501e091d43affa416878c734fd63016ae0b8ea8c66", size = 275972, upload-time = "2026-10-05T09:50:42.784Z" },
+    { url = "https://files.pythonhosted.org/packages/6a/d3/e5b1e3ccd8e1ed8a6ac4be5ae585ce16df4b5a77cccc5955f04539e2f839/a2a_sdk-1.4.0-py3-none-any.whl", hash = "sha256:9b814f6bc62b62de044f4c38342b2ed024fa2eac288bf2f1006194657ebcce3e", size = 310052, upload-time = "2026-11-30T11:00:56.647Z" },
 ]
 
 [[package]]
@@ -61,7 +61,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "a2a-sdk", specifier = "==1.2.2" },
+    { name = "a2a-sdk", specifier = "==1.4.0" },
     { name = "fastapi", extras = ["standard"], specifier = "==0.165.0" },
     { name = "google-adk", specifier = "==2.13.0" },
     { name = "httpx", specifier = "==0.28.1" },
