@@ -6,7 +6,7 @@ dependencies = [
   "a2a-sdk==1.2.2",
   "fastapi[standard]==0.165.0",
   "google-adk==2.13.0",
-  "httpx==0.28.1",
+  "httpx==0.29.0",
   "httpx-sse==0.4.3",
   "jinja2==3.1.6",
   "pandas==3.1.1",
