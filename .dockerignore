@@ -29,3 +29,12 @@ build/
 # Other
 .pytest_cache/
 *.log
+
+# Tests, docs, CI, and deployment scripts (not needed in runtime images)
+tests/
+.github/
+*.md
+*.png
+LICENSE
+deploy_*.sh
+cloudbuild-*.yaml
