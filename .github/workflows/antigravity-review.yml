@@ -1,16 +1,22 @@
+---
 # AI-powered first-pass PR review using the Antigravity SDK.
 # Pinned to a specific commit rather than @main per the action's security recommendation: https://github.com/rsamborski/run-agy-sdk
 name: '🔎 Antigravity PR Review'
 
-on:
+"on":
   pull_request:
     types: [opened, reopened]
   workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 'Pull request number to review'
+        required: true
+        type: string
 
 permissions: {}
 
 concurrency:
-  group: '${{ github.workflow }}-${{ github.ref }}'
+  group: '${{ github.workflow }}-${{ inputs.pr_number || github.ref }}'
   cancel-in-progress: true
 
 jobs:
@@ -38,6 +44,7 @@ jobs:
         with:
           api-key: '${{ secrets.GEMINI_API_KEY }}'
           github-token: '${{ github.token }}'
+          github_pr_number: '${{ inputs.pr_number || github.event.pull_request.number }}'
           mode: 'review'
           prompt: '/antigravity-review'
           trust-workspace: 'false'

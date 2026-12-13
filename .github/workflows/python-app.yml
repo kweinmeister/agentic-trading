@@ -33,7 +33,7 @@ jobs:
         uses: sethvargo/ratchet@9ca118155b0f79464185703a50da367e111107cd # ratchet:sethvargo/ratchet@v0.12.0
         with:
           files: ".github/workflows/*.yml"
-          version: "0.12.0"
+          version: "v0.12.0"
 
       - name: Set up Python 3.13
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # ratchet:actions/setup-python@v7.1.0
