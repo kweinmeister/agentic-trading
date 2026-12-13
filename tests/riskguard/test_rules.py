@@ -253,7 +253,7 @@ def sell_scenario_factory():
             100,
             100,
             101.0,
-            10_000.0,
+            None,
             True,
             "Trade adheres to risk rules.",
             id="full-close-above-default-max-pos-size",
@@ -266,6 +266,15 @@ def sell_scenario_factory():
             True,
             "Trade adheres to risk rules.",
             id="full-close-well-above-custom-max-pos-size",
+        ),
+        pytest.param(
+            100,
+            100,
+            100.0,
+            0.0,
+            True,
+            "Trade adheres to risk rules.",
+            id="full-close-allowed-when-max-pos-size-is-zero",
         ),
         pytest.param(
             100,
@@ -319,7 +328,7 @@ def test_sell_closing_existing_position_not_blocked_by_max_pos_size(
     sell_qty: int,
     held_shares: int,
     price: float,
-    max_pos_size: float,
+    max_pos_size: float | None,
     expected_approved: bool,
     expected_reason: str,
 ) -> None:
@@ -330,10 +339,11 @@ def test_sell_closing_existing_position_not_blocked_by_max_pos_size(
         price=price,
     )
 
+    kwargs = {} if max_pos_size is None else {"max_pos_size": max_pos_size}
     result = check_trade_risk_logic(
         trade_proposal=proposal,
         portfolio_state=portfolio,
-        max_pos_size=max_pos_size,
+        **kwargs,
     )
 
     assert result.approved is expected_approved

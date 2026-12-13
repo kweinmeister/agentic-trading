@@ -23,7 +23,7 @@ def check_trade_risk_logic(
     Args:
         trade_proposal: TradeProposal model instance.
         portfolio_state: PortfolioState model instance.
-        max_pos_size: The maximum position size for a single trade.
+        max_pos_size: The maximum position size for a single BUY trade.
         max_concentration: The maximum portfolio concentration.
 
     Returns:
@@ -75,10 +75,11 @@ def check_trade_risk_logic(
             reason="Invalid total portfolio value for risk check.",
         )
 
-    proposed_trade_value = quantity * price
     action_upper = action.upper()
 
     if action_upper == "BUY":
+        proposed_trade_value = quantity * price
+
         # Rule 1 (BUY): Sufficient Cash
         if proposed_trade_value > cash:
             reason = (
