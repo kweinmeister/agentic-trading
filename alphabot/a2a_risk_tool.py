@@ -360,7 +360,7 @@ class A2ARiskCheckTool(BaseTool):
 
         except ValueError as e:
             logger.warning(
-                f"[{self.name} Tool ({invocation_id_short})] Rejected RiskGuard URL ({risk_guard_target_url}): {e}",
+                f"[{self.name} Tool ({invocation_id_short})] Rejected RiskGuard URL ({risk_guard_target_url!r}): {e}",
             )
             final_result_dict["reason"] = f"Invalid RiskGuard URL: {e}"
         except A2AClientTimeoutError as e:

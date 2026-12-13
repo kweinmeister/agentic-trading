@@ -142,6 +142,16 @@ def test_get_service_url_strips_trailing_slash_from_env_var() -> None:
             id="local-ipv6-loopback-allowed",
         ),
         pytest.param(
+            "http://[fd00::1]:8080",
+            None,
+            {
+                "K_SERVICE": "simulator-service",
+                "ALLOWED_AGENT_HOSTS": "[fd00::1]",
+            },
+            "http://[fd00::1]:8080",
+            id="explicit-allowlist-bracketed-ipv6-allowed",
+        ),
+        pytest.param(
             "http://smoke-riskguard:8080",
             None,
             {
@@ -264,6 +274,13 @@ def test_validate_service_url_valid(
             {},
             "query or fragment",
             id="rejects-fragment",
+        ),
+        pytest.param(
+            "http://127.0.0.1:8080/\x00evil",
+            None,
+            {},
+            "control characters",
+            id="rejects-nul-control-character",
         ),
         pytest.param(
             "http://127.0.0.1:8080/\r\nX-Injected: 1",

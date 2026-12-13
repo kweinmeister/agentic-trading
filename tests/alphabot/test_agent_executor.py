@@ -447,26 +447,32 @@ async def test_alphabot_executor_evicts_oldest_session(
     executor = AlphaBotAgentExecutor(max_sessions=2)
     executor._adk_runner = mock_runner_instance
 
-    for idx in range(3):
+    for ctx_id, task_id in [
+        ("sim-ctx-0", "task-0"),
+        ("sim-ctx-1", "task-1"),
+        # Touch sim-ctx-0 again to verify LRU (not FIFO) eviction
+        ("sim-ctx-0", "task-0b"),
+        ("sim-ctx-2", "task-2"),
+    ]:
         q = EventQueueLegacy()
         ctx = RequestContext(
             ServerCallContext(),
             request=MessageSendParams(message=alphabot_message_factory()),
-            context_id=f"sim-ctx-{idx}",
-            task_id=f"task-{idx}",
+            context_id=ctx_id,
+            task_id=task_id,
         )
         await executor.execute(ctx, q)
         await get_executor_results(q)
         await q.close()
 
-    # sim-ctx-0 should have been evicted; sim-ctx-1 and sim-ctx-2 remain
+    # sim-ctx-1 (least recently used) should have been evicted; sim-ctx-0 and sim-ctx-2 remain
     assert (
         await mock_runner_instance.session_service.get_session(
             app_name=mock_runner_instance.app_name,
             user_id="a2a_user",
             session_id="sim-ctx-0",
         )
-        is None
+        is not None
     )
     assert (
         await mock_runner_instance.session_service.get_session(
@@ -474,7 +480,7 @@ async def test_alphabot_executor_evicts_oldest_session(
             user_id="a2a_user",
             session_id="sim-ctx-1",
         )
-        is not None
+        is None
     )
     assert (
         await mock_runner_instance.session_service.get_session(

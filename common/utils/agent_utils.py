@@ -44,7 +44,7 @@ def validate_service_url(
             metadata/link-local addresses, or is not in the allowed hosts list.
 
     """
-    if any(ch in url for ch in ("\r", "\n", "\t", "\\")):
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F or ch == "\\" for ch in url):
         msg = "Service URL must not contain control characters or backslashes."
         raise ValueError(msg)
 
@@ -104,7 +104,7 @@ def validate_service_url(
 
     if extra_hosts := os.environ.get(allowed_hosts_env, ""):
         for raw_host in extra_hosts.split(","):
-            cleaned = raw_host.strip().lower().rstrip(".")
+            cleaned = raw_host.strip().lower().rstrip(".").strip("[]")
             if cleaned and cleaned not in BLOCKED_METADATA_HOSTS:
                 allowed_hosts.add(cleaned)
 

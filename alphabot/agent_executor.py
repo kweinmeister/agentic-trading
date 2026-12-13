@@ -15,7 +15,6 @@ from google.adk.sessions import InMemorySessionService, Session
 from google.genai import types as genai_types
 from pydantic import ValidationError
 
-from alphabot.a2a_risk_tool import A2ARiskCheckTool
 from alphabot.agent import AlphaBotAgent
 from common.models import AlphaBotTaskPayload, TradeOutcome, TradeStatus
 
@@ -45,15 +44,9 @@ class AlphaBotAgentExecutor(AgentExecutor):
         logger.info("AlphaBotAgentExecutor initialized with ADK Runner.")
 
     async def close(self) -> None:
-        """Close owned tools and ADK runner resources on shutdown."""
+        """Close owned agent tools and ADK runner resources on shutdown."""
         try:
-            if self._adk_agent.tools:
-                for tool in self._adk_agent.tools:
-                    if isinstance(tool, A2ARiskCheckTool):
-                        try:
-                            await tool.close()
-                        except Exception:
-                            logger.exception("Error closing A2ARiskCheckTool")
+            await self._adk_agent.close()
         finally:
             await self._adk_runner.close()
         logger.info("AlphaBotAgentExecutor closed.")

@@ -229,6 +229,10 @@ async def test_a2a_risk_tool_lru_client_eviction_and_close(
         "http://127.0.0.1:8082",
     ]
 
+    # Replacing httpx_client clears stale cached A2A clients
+    tool.httpx_client = AsyncMock()
+    assert len(tool._a2a_sdk_clients) == 0
+
     await tool.close()
     assert len(tool._a2a_sdk_clients) == 0
 

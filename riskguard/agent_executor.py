@@ -93,9 +93,7 @@ class RiskGuardAgentExecutor(AgentExecutor):
 
             # Use a unique ephemeral ADK session per request (RiskGuard is stateless)
             # so concurrent requests sharing a context_id never delete each other's session.
-            session_id_for_adk = (
-                f"{context.context_id}:{context.task_id or uuid.uuid4().hex}"
-            )
+            session_id_for_adk = f"{context.context_id}:{context.task_id or 'ephemeral'}:{uuid.uuid4().hex}"
             logger.info(
                 f"Task {context.task_id}: Attempting to get/create ADK session for session_id: '{session_id_for_adk}'",
             )

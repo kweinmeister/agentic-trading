@@ -830,3 +830,34 @@ def test_run_simulation_rejects_ssrf_urls(
     assert response.status_code == 200
     assert "Invalid simulation parameters" in response.text
     mock_a2a_call.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_call_alphabot_a2a_rejects_second_hop_ssrf_in_agent_card(
+    mock_simulator_a2a,
+    test_agent_card,
+    simulation_params_factory,
+) -> None:
+    """_call_alphabot_a2a rejects an AgentCard pointing at a metadata IP before client creation."""
+    test_agent_card.supported_interfaces[0].url = "http://169.254.169.254/a2a/jsonrpc"
+    mock_simulator_a2a[
+        "mock_resolver_instance"
+    ].get_agent_card.return_value = test_agent_card
+    mock_factory = mock_simulator_a2a["mock_factory_instance"]
+
+    outcome = await _call_alphabot_a2a(
+        client_factory=mock_factory,
+        httpx_client=mock_factory._config.httpx_client,
+        alphabot_url="http://127.0.0.1:8081",
+        session_id="test-session-ssrf",
+        day=1,
+        current_price=100.0,
+        historical_prices=[95.0, 100.0],
+        portfolio=PortfolioState(cash=10000.0),
+        params=simulation_params_factory(),
+        sim_logger=MagicMock(),
+    )
+
+    assert outcome["error"] is not None
+    assert "metadata host" in outcome["error"]
+    mock_factory.create.assert_not_called()
