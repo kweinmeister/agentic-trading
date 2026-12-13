@@ -37,12 +37,12 @@ COPY __init__.py .
 COPY common/ ./common/
 COPY riskguard/ ./riskguard/
 
-USER appuser
+USER 10001:10001
 
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD ["python", "-c", "import os, urllib.request; port = os.environ.get('PORT', '8080'); urllib.request.urlopen(f'http://127.0.0.1:{port}/.well-known/agent-card.json', timeout=3)"]
+    CMD ["python", "-c", "import os, urllib.request; port = os.environ.get('PORT') or '8080'; urllib.request.urlopen(f'http://127.0.0.1:{port}/.well-known/agent-card.json', timeout=3)"]
 
 # Use sh -c with exec so $PORT is expanded and python receives SIGTERM as PID 1
 CMD ["sh", "-c", "exec python -m riskguard --host 0.0.0.0 --port ${PORT:-8080} --proxy-headers"]

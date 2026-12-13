@@ -37,12 +37,12 @@ COPY __init__.py .
 COPY common/ ./common/
 COPY alphabot/ ./alphabot/
 
-USER appuser
+USER 10001:10001
 
 EXPOSE 8081
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD ["python", "-c", "import os, urllib.request; port = os.environ.get('PORT', '8081'); urllib.request.urlopen(f'http://127.0.0.1:{port}/.well-known/agent-card.json', timeout=3)"]
+    CMD ["python", "-c", "import os, urllib.request; port = os.environ.get('PORT') or '8081'; urllib.request.urlopen(f'http://127.0.0.1:{port}/.well-known/agent-card.json', timeout=3)"]
 
 # Use sh -c with exec so $PORT is expanded and python receives SIGTERM as PID 1
 CMD ["sh", "-c", "exec python -m alphabot --host 0.0.0.0 --port ${PORT:-8081} --proxy-headers"]
