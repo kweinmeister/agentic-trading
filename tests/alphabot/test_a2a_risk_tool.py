@@ -12,9 +12,17 @@ from a2a.client import (
 from a2a.helpers import get_data_parts, new_data_part
 from a2a.types import (
     AgentCard,
+    Artifact,
     Message,
+    Part,
     Role,
     SendMessageRequest,
+    StreamResponse,
+    Task,
+    TaskArtifactUpdateEvent,
+    TaskState,
+    TaskStatus,
+    TaskStatusUpdateEvent,
 )
 from google.adk.agents.context import Context
 from google.adk.agents.invocation_context import InvocationContext
@@ -647,3 +655,211 @@ async def test_run_async_escapes_control_chars_in_rejected_url_log(
     assert len(warning_messages) == 1
     assert "\\r\\nFAKE_LOG_ENTRY" in warning_messages[0]
     assert "\n" not in warning_messages[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("events", "expected_approved", "expected_reason"),
+    [
+        pytest.param(
+            [
+                StreamResponse(
+                    message=Message(message_id="m0", role=Role.ROLE_AGENT, parts=[])
+                )
+            ],
+            False,
+            "Malformed response from RiskGuard",
+            id="message-empty-parts",
+        ),
+        pytest.param(
+            [
+                StreamResponse(
+                    artifact_update=TaskArtifactUpdateEvent(
+                        artifact=Artifact(
+                            artifact_id="a1",
+                            name="response",
+                            parts=[
+                                new_data_part(
+                                    {"approved": True, "reason": "Artifact OK"}
+                                )
+                            ],
+                        ),
+                    ),
+                ),
+            ],
+            True,
+            "Artifact OK",
+            id="artifact-update-response-valid",
+        ),
+        pytest.param(
+            [
+                StreamResponse(
+                    artifact_update=TaskArtifactUpdateEvent(
+                        artifact=Artifact(artifact_id="a2", name="response", parts=[]),
+                    ),
+                ),
+            ],
+            False,
+            "Malformed response from RiskGuard",
+            id="artifact-update-response-empty",
+        ),
+        pytest.param(
+            [
+                StreamResponse(
+                    artifact_update=TaskArtifactUpdateEvent(
+                        artifact=Artifact(artifact_id="a3", name="debug", parts=[]),
+                    ),
+                ),
+                StreamResponse(
+                    message=create_success_response_message(
+                        {"approved": True, "reason": "After ignored artifact"},
+                    ),
+                ),
+            ],
+            True,
+            "After ignored artifact",
+            id="artifact-update-unexpected-name-ignored",
+        ),
+        pytest.param(
+            [
+                StreamResponse(
+                    status_update=TaskStatusUpdateEvent(
+                        status=TaskStatus(state=TaskState.TASK_STATE_FAILED),
+                    ),
+                ),
+            ],
+            False,
+            "RiskGuard execution failed.",
+            id="status-update-failed",
+        ),
+        pytest.param(
+            [
+                StreamResponse(
+                    task=Task(
+                        id="t1",
+                        status=TaskStatus(state=TaskState.TASK_STATE_COMPLETED),
+                        artifacts=[
+                            Artifact(
+                                artifact_id="a4",
+                                name="response",
+                                parts=[
+                                    new_data_part(
+                                        {"approved": True, "reason": "Task OK"}
+                                    )
+                                ],
+                            ),
+                        ],
+                    ),
+                ),
+            ],
+            True,
+            "Task OK",
+            id="task-with-response-artifact-valid",
+        ),
+        pytest.param(
+            [
+                StreamResponse(
+                    task=Task(
+                        id="t2",
+                        status=TaskStatus(state=TaskState.TASK_STATE_COMPLETED),
+                        artifacts=[
+                            Artifact(artifact_id="a5", name="response", parts=[])
+                        ],
+                    ),
+                ),
+            ],
+            False,
+            "Malformed response from RiskGuard",
+            id="task-with-response-artifact-empty",
+        ),
+        pytest.param(
+            [
+                StreamResponse(
+                    task=Task(
+                        id="t3",
+                        status=TaskStatus(
+                            state=TaskState.TASK_STATE_FAILED,
+                            message=Message(
+                                message_id="err-m",
+                                role=Role.ROLE_AGENT,
+                                parts=[Part(text="risk rule exploded")],
+                            ),
+                        ),
+                    ),
+                ),
+            ],
+            False,
+            "RiskGuard execution failed: risk rule exploded",
+            id="task-failed-with-message",
+        ),
+        pytest.param(
+            [
+                StreamResponse(
+                    task=Task(
+                        id="t4",
+                        status=TaskStatus(state=TaskState.TASK_STATE_FAILED),
+                    ),
+                ),
+            ],
+            False,
+            "RiskGuard execution failed: RiskGuard execution failed.",
+            id="task-failed-without-message",
+        ),
+    ],
+)
+async def test_run_async_stream_event_variants(
+    risk_check_tool: A2ARiskCheckTool,
+    tool_context: ToolContext,
+    mock_alphabot_a2a,
+    test_agent_card: AgentCard,
+    mock_a2a_send_message_generator,
+    risk_check_args_factory,
+    events: list[StreamResponse],
+    expected_approved: bool,
+    expected_reason: str,
+) -> None:
+    """Verify A2ARiskCheckTool handles message, artifact_update, status_update, and task stream events."""
+    mock_alphabot_a2a[
+        "mock_resolver_instance"
+    ].get_agent_card.return_value = test_agent_card
+    mock_alphabot_a2a["mock_a2a_client"].send_message = mock_a2a_send_message_generator(
+        *events,
+    )
+
+    event = await risk_check_tool.run_async(
+        args=risk_check_args_factory(include_risk_params=False),
+        tool_context=tool_context,
+    )
+
+    resp = _extract_tool_response(event)
+    assert resp["approved"] is expected_approved
+    assert resp["reason"] == expected_reason
+
+
+@pytest.mark.asyncio
+async def test_run_async_handles_unexpected_exception(
+    risk_check_tool: A2ARiskCheckTool,
+    tool_context: ToolContext,
+    mock_alphabot_a2a,
+    test_agent_card: AgentCard,
+    risk_check_args_factory,
+) -> None:
+    """Unexpected exceptions during A2A calls return an unapproved response with error detail."""
+    mock_alphabot_a2a[
+        "mock_resolver_instance"
+    ].get_agent_card.return_value = test_agent_card
+    mock_alphabot_a2a["mock_a2a_client"].send_message = lambda *args, **kwargs: (
+        create_async_error_iterator(
+            RuntimeError,
+            "unexpected failure",
+        )
+    )
+
+    event = await risk_check_tool.run_async(
+        args=risk_check_args_factory(include_risk_params=False),
+        tool_context=tool_context,
+    )
+
+    resp = _extract_tool_response(event)
+    assert resp["approved"] is False
+    assert "A2A Client Error: unexpected failure" in resp["reason"]

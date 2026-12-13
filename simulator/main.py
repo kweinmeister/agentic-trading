@@ -54,11 +54,11 @@ from common.models import (
 from common.models import (
     PortfolioState as CommonPortfolioState,
 )
-from common.utils.agent_utils import (
+from common.utils.indicators import calculate_sma
+from common.utils.url_validation import (
     validate_agent_card_urls,
     validate_service_url,
 )
-from common.utils.indicators import calculate_sma
 
 from .market import MarketDataSimulator
 from .portfolio import PortfolioState, TradeAction

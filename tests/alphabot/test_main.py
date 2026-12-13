@@ -3,7 +3,6 @@
 import os
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import pytest
 from click.testing import CliRunner
 from fastapi.testclient import TestClient
 
@@ -11,17 +10,6 @@ from alphabot.__main__ import create_app
 from alphabot.__main__ import main as alphabot_main
 from alphabot.agent_executor import AlphaBotAgentExecutor
 from common.utils.task_store import BoundedInMemoryTaskStore
-
-
-@pytest.fixture
-def mock_alphabot_routes():
-    """Patch AlphaBot A2A route factories with empty route lists for lifespan tests."""
-    with (
-        patch("alphabot.__main__.create_agent_card_routes", return_value=[]),
-        patch("alphabot.__main__.create_jsonrpc_routes", return_value=[]),
-        patch("alphabot.__main__.create_rest_routes", return_value=[]),
-    ):
-        yield
 
 
 def test_alphabot_main_uses_env_var_for_url() -> None:
@@ -110,50 +98,6 @@ def test_alphabot_agent_card_wiring() -> None:
         assert "HTTP+JSON" in bindings
 
 
-def test_alphabot_fastapi_app_routes() -> None:
-    """Tests that the create_app factory correctly registers the JSON-RPC, REST, and Agent Card routes."""
-    mock_card = MagicMock()
-    mock_handler = MagicMock()
-    # Mocking necessary methods that create_routes might call
-    mock_card.model_dump_json.return_value = "{}"
-
-    with (
-        patch("alphabot.__main__.create_agent_card_routes") as mock_card_routes,
-        patch("alphabot.__main__.create_jsonrpc_routes") as mock_rpc_routes,
-        patch("alphabot.__main__.create_rest_routes") as mock_rest_routes,
-    ):
-        from fastapi.routing import APIRoute
-
-        # Stub route objects
-        mock_card_routes.return_value = [
-            APIRoute(path="/.well-known/agent-card.json", endpoint=lambda: None),
-        ]
-        mock_rpc_routes.return_value = [
-            APIRoute(path="/a2a/jsonrpc", endpoint=lambda: None),
-        ]
-        mock_rest_routes.return_value = [
-            APIRoute(path="/a2a/rest/run", endpoint=lambda: None),
-        ]
-
-        app = create_app(mock_card, mock_handler)
-
-        paths = {route.path for route in app.routes if hasattr(route, "path")}
-        assert "/.well-known/agent-card.json" in paths
-        assert "/a2a/jsonrpc" in paths
-        assert "/a2a/rest/run" in paths
-
-
-def test_alphabot_fastapi_lifespan_closes_executor(mock_alphabot_routes) -> None:
-    """Tests that FastAPI lifespan shutdown calls agent_executor.close()."""
-    mock_executor = MagicMock()
-    mock_executor.close = AsyncMock()
-
-    app = create_app(MagicMock(), MagicMock(), agent_executor=mock_executor)
-    with TestClient(app):
-        mock_executor.close.assert_not_called()
-    mock_executor.close.assert_awaited_once()
-
-
 def test_alphabot_main_wires_bounded_task_store_and_executor() -> None:
     """main() wires BoundedInMemoryTaskStore and passes agent_executor to create_app."""
     runner = CliRunner()
@@ -172,7 +116,7 @@ def test_alphabot_main_wires_bounded_task_store_and_executor() -> None:
 
 
 def test_alphabot_fastapi_lifespan_closes_real_executor_chain(
-    mock_alphabot_routes,
+    mock_a2a_routes,
 ) -> None:
     """Full shutdown seam: FastAPI lifespan -> Executor -> Agent -> A2ARiskCheckTool -> httpx."""
     executor = AlphaBotAgentExecutor()

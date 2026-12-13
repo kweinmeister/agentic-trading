@@ -1,13 +1,11 @@
 """Tests for the RiskGuard CLI."""
 
 import os
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import patch
 
 from click.testing import CliRunner
-from fastapi.testclient import TestClient
 
 from common.utils.task_store import BoundedInMemoryTaskStore
-from riskguard.__main__ import create_app
 from riskguard.__main__ import main as riskguard_main
 
 
@@ -103,55 +101,6 @@ def test_riskguard_agent_card_wiring() -> None:
         ]
         assert "JSONRPC" in bindings
         assert "HTTP+JSON" in bindings
-
-
-def test_riskguard_fastapi_app_routes() -> None:
-    """Tests that create_app factory correctly registers RiskGuard's routes."""
-    mock_card = MagicMock()
-    mock_handler = MagicMock()
-    mock_card.model_dump_json.return_value = "{}"
-
-    with (
-        patch("riskguard.__main__.create_agent_card_routes") as mock_card_routes,
-        patch("riskguard.__main__.create_jsonrpc_routes") as mock_rpc_routes,
-        patch("riskguard.__main__.create_rest_routes") as mock_rest_routes,
-    ):
-        from fastapi.routing import APIRoute
-
-        mock_card_routes.return_value = [
-            APIRoute(path="/.well-known/agent-card.json", endpoint=lambda: None),
-        ]
-        mock_rpc_routes.return_value = [
-            APIRoute(path="/a2a/jsonrpc", endpoint=lambda: None),
-        ]
-        mock_rest_routes.return_value = [
-            APIRoute(path="/a2a/rest/run", endpoint=lambda: None),
-        ]
-
-        app = create_app(mock_card, mock_handler)
-
-        paths = {route.path for route in app.routes if hasattr(route, "path")}
-        assert "/.well-known/agent-card.json" in paths
-        assert "/a2a/jsonrpc" in paths
-        assert "/a2a/rest/run" in paths
-
-
-def test_riskguard_fastapi_lifespan_closes_executor() -> None:
-    """Tests that FastAPI lifespan shutdown calls agent_executor.close()."""
-    mock_card = MagicMock()
-    mock_handler = MagicMock()
-    mock_executor = MagicMock()
-    mock_executor.close = AsyncMock()
-
-    with (
-        patch("riskguard.__main__.create_agent_card_routes", return_value=[]),
-        patch("riskguard.__main__.create_jsonrpc_routes", return_value=[]),
-        patch("riskguard.__main__.create_rest_routes", return_value=[]),
-    ):
-        app = create_app(mock_card, mock_handler, agent_executor=mock_executor)
-        with TestClient(app):
-            mock_executor.close.assert_not_called()
-        mock_executor.close.assert_awaited_once()
 
 
 def test_riskguard_main_wires_bounded_task_store_and_executor() -> None:

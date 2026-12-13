@@ -179,6 +179,17 @@ def adk_mock_riskguard_generator():
 
 
 @pytest.fixture
+def mock_a2a_routes():
+    """Patch shared A2A route factories with empty route lists for lifespan tests."""
+    with (
+        patch("common.utils.a2a_app.create_agent_card_routes", return_value=[]),
+        patch("common.utils.a2a_app.create_jsonrpc_routes", return_value=[]),
+        patch("common.utils.a2a_app.create_rest_routes", return_value=[]),
+    ):
+        yield
+
+
+@pytest.fixture
 def mock_a2a_send_message_generator():
     """Create a mock async generator for a2a_client.send_message.
 
