@@ -87,6 +87,7 @@ def test_alphabot_agent_card_wiring() -> None:
         skill = agent_card.skills[0]
         assert skill.id == "provide_trade_signal"
         assert skill.name == "Provide Trade Signal"
+        assert list(skill.tags) == ["trading", "signals"]
         assert agent_card.default_input_modes == ["data"]
         assert agent_card.default_output_modes == ["data"]
 

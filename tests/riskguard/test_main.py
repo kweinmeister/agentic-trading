@@ -93,6 +93,7 @@ def test_riskguard_agent_card_wiring() -> None:
         skill = agent_card.skills[0]
         assert skill.id == "check_trade_risk"
         assert skill.name == "Check Trade Risk"
+        assert list(skill.tags) == ["trading", "risk"]
         assert agent_card.default_input_modes == ["data"]
         assert agent_card.default_output_modes == ["data"]
 

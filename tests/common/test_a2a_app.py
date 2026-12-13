@@ -2,10 +2,13 @@
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+from a2a.server.request_handlers import DefaultRequestHandler, RequestHandler
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
 from common.utils.a2a_app import create_a2a_app
+from common.utils.task_store import BoundedInMemoryTaskStore
 
 
 def test_create_a2a_app_registers_routes_and_openapi() -> None:
@@ -67,20 +70,58 @@ def test_create_a2a_app_lifespan_closes_executor_when_handler_aclose_fails(
     mock_executor.close = AsyncMock()
 
     app = create_a2a_app(MagicMock(), mock_handler, agent_executor=mock_executor)
-    try:
-        with TestClient(app):
-            pass
-    except RuntimeError:
+    with pytest.raises(RuntimeError, match="drain boom"), TestClient(app):
         pass
     mock_executor.close.assert_awaited_once()
 
 
-def test_create_a2a_app_lifespan_without_executor(mock_a2a_routes) -> None:
-    """Lifespan startup and shutdown succeed cleanly when agent_executor is None."""
-    mock_handler = MagicMock()
-    mock_handler.aclose = AsyncMock()
-    app = create_a2a_app(MagicMock(), mock_handler, agent_executor=None)
+@pytest.mark.parametrize(
+    "has_aclose",
+    [
+        pytest.param(True, id="handler-with-aclose"),
+        pytest.param(False, id="handler-without-aclose"),
+    ],
+)
+def test_create_a2a_app_lifespan_without_executor(
+    mock_a2a_routes,
+    has_aclose: bool,
+) -> None:
+    """Lifespan succeeds when agent_executor is None, with or without handler.aclose()."""
+    if has_aclose:
+        handler = MagicMock()
+        handler.aclose = AsyncMock()
+    else:
+        handler = MagicMock(spec=RequestHandler)
+
+    app = create_a2a_app(MagicMock(), handler, agent_executor=None)
     with TestClient(app) as test_client:
         resp = test_client.get("/nonexistent")
         assert resp.status_code == 404
-    mock_handler.aclose.assert_awaited_once()
+    if has_aclose:
+        handler.aclose.assert_awaited_once()
+
+
+def test_create_a2a_app_real_handler_serves_agent_card_and_openapi(
+    test_agent_card,
+) -> None:
+    """Seam test: real DefaultRequestHandler + add_a2a_routes_to_fastapi serve AgentCard and OpenAPI."""
+    mock_executor = MagicMock()
+    mock_executor.close = AsyncMock()
+    handler = DefaultRequestHandler(
+        agent_executor=mock_executor,
+        task_store=BoundedInMemoryTaskStore(),
+        agent_card=test_agent_card,
+    )
+
+    app = create_a2a_app(test_agent_card, handler, agent_executor=mock_executor)
+    with TestClient(app) as test_client:
+        card_resp = test_client.get("/.well-known/agent-card.json")
+        assert card_resp.status_code == 200
+        assert card_resp.json()["name"] == test_agent_card.name
+
+        openapi_resp = test_client.get("/openapi.json")
+        assert openapi_resp.status_code == 200
+        openapi_paths = openapi_resp.json()["paths"]
+        assert "/.well-known/agent-card.json" in openapi_paths
+        assert "/a2a/jsonrpc" in openapi_paths
+    mock_executor.close.assert_awaited_once()

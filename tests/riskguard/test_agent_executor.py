@@ -166,10 +166,42 @@ async def test_execute_adk_runner_exception(
     )
 
 
-def test_riskguard_executor_enables_auto_create_session() -> None:
-    """RiskGuard configures ADK Runner with auto_create_session=True for stateless requests."""
+@pytest.mark.asyncio
+async def test_riskguard_executor_real_runner_auto_creates_and_cleans_up_session(
+    riskguard_message_factory,
+    event_queue,
+) -> None:
+    """Seam test: real ADK Runner(auto_create_session=True) evaluates a trade and deletes its ephemeral session."""
     executor = RiskGuardAgentExecutor()
-    assert executor._adk_runner.auto_create_session is True
+    request_message = riskguard_message_factory(
+        trade_proposal={
+            "action": "BUY",
+            "ticker": "TECH",
+            "quantity": 10,
+            "price": 100.0,
+        },
+        portfolio_state={"cash": 50000.0, "shares": 0, "total_value": 50000.0},
+    )
+
+    try:
+        await executor.execute(
+            context=_make_request_context(
+                request_message,
+                context_id="real-runner-ctx",
+                task_id="real-runner-task",
+            ),
+            event_queue=event_queue,
+        )
+        enqueued_message, _ = await get_executor_results(event_queue)
+        await event_queue.close()
+
+        assert isinstance(enqueued_message, TaskArtifactUpdateEvent)
+        data_parts = get_data_parts(enqueued_message.artifact.parts)
+        assert len(data_parts) == 1
+        assert data_parts[0]["approved"] is True
+        assert await _list_sessions(executor._adk_runner) == []
+    finally:
+        await executor.close()
 
 
 @pytest.mark.asyncio
@@ -286,6 +318,8 @@ async def test_riskguard_executor_deletes_session_after_execution(
         result_name="risk_check_result",
         result_data={"approved": True, "reason": "OK"},
     )
+    spy_delete = AsyncMock(wraps=mock_runner_instance.session_service.delete_session)
+    mock_runner_instance.session_service.delete_session = spy_delete
 
     executor = RiskGuardAgentExecutor()
     executor._adk_runner = mock_runner_instance
@@ -301,6 +335,10 @@ async def test_riskguard_executor_deletes_session_after_execution(
     await get_executor_results(event_queue)
     await event_queue.close()
 
+    spy_delete.assert_awaited_once()
+    assert spy_delete.call_args.kwargs["session_id"].startswith(
+        "ephemeral-ctx-1:task-1:"
+    )
     assert await _list_sessions(mock_runner_instance) == []
 
 
@@ -324,6 +362,8 @@ async def test_riskguard_executor_deletes_session_on_runner_exception(
     """Ephemeral ADK session is still deleted in finally when run_async raises."""
     mock_runner_instance = mock_runner_factory("riskguard.agent_executor")
     mock_runner_instance.run_async.side_effect = RuntimeError("runner boom")
+    spy_delete = AsyncMock(wraps=mock_runner_instance.session_service.delete_session)
+    mock_runner_instance.session_service.delete_session = spy_delete
 
     executor = RiskGuardAgentExecutor()
     executor._adk_runner = mock_runner_instance
@@ -341,6 +381,10 @@ async def test_riskguard_executor_deletes_session_on_runner_exception(
 
     assert isinstance(enqueued_message, TaskStatusUpdateEvent)
     assert enqueued_message.status.state == TaskState.TASK_STATE_FAILED
+    spy_delete.assert_awaited_once()
+    assert spy_delete.call_args.kwargs["session_id"].startswith(
+        "ephemeral-err-ctx:task-err:",
+    )
     assert await _list_sessions(mock_runner_instance) == []
 
 
@@ -387,6 +431,8 @@ async def test_riskguard_executor_concurrent_same_context_and_task_id(
 ) -> None:
     """Concurrent requests sharing context_id and task_id get distinct UUID sessions."""
     mock_runner_instance = mock_runner_factory("riskguard.agent_executor")
+    spy_delete = AsyncMock(wraps=mock_runner_instance.session_service.delete_session)
+    mock_runner_instance.session_service.delete_session = spy_delete
     seen_session_ids: list[str] = []
 
     def interleaved_run_async(**kwargs):
@@ -429,4 +475,6 @@ async def test_riskguard_executor_concurrent_same_context_and_task_id(
     assert isinstance(msg2, TaskArtifactUpdateEvent)
     assert len(seen_session_ids) == 2
     assert len(set(seen_session_ids)) == 2
+    deleted_ids = {call.kwargs["session_id"] for call in spy_delete.call_args_list}
+    assert deleted_ids == set(seen_session_ids)
     assert await _list_sessions(mock_runner_instance) == []
