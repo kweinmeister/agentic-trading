@@ -28,12 +28,12 @@ jobs:
 
     steps:
       - name: 'Checkout Repository'
-        uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
+        uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # ratchet:actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
       - name: 'Run Antigravity PR Review'
-        uses: 'rsamborski/run-agy-sdk@0634f555fdf93cc230321689a9f0d85ccfdcc368' # main as of 2026-11-23
+        uses: 'rsamborski/run-agy-sdk@0634f555fdf93cc230321689a9f0d85ccfdcc368' # ratchet:rsamborski/run-agy-sdk@main
         id: 'agy_pr_review'
         with:
           api-key: '${{ secrets.GEMINI_API_KEY }}'
