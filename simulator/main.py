@@ -516,11 +516,14 @@ async def run_simulation_async(params: dict[str, Any]) -> dict[str, Any]:
     formatter = logging.Formatter("%(levelname)s:%(name)s: %(message)s")
     ui_log_handler.setFormatter(formatter)
 
-    sim_logger = logging.getLogger(SIMULATOR_LOGIC_LOGGER)
-    if not any(isinstance(h, UILogHandler) for h in sim_logger.handlers):
-        sim_logger.addHandler(ui_log_handler)
-    sim_logger.setLevel(logging.INFO)
+    # Use a standalone, unregistered Logger per run so concurrent simulations
+    # never share handlers, mutate global propagate state, or leak loggerDict entries.
+    sim_logger = logging.Logger(  # noqa: LOG001
+        SIMULATOR_LOGIC_LOGGER,
+        level=logging.INFO,
+    )
     sim_logger.propagate = False
+    sim_logger.addHandler(ui_log_handler)
 
     daily_results = []
     signals = []
@@ -795,9 +798,7 @@ async def run_simulation_async(params: dict[str, Any]) -> dict[str, Any]:
             "detailed_log": "\n".join(sim_log_list),
         }
     finally:
-        if ui_log_handler in sim_logger.handlers:
-            sim_logger.removeHandler(ui_log_handler)
-        sim_logger.propagate = True
+        sim_logger.removeHandler(ui_log_handler)
 
 
 @app.get("/", response_class=HTMLResponse)

@@ -699,3 +699,91 @@ async def test_run_simulation_async_edge_cases() -> None:
         res_fail = await run_simulation_async(params_fail)
         assert res_fail["success"] is True
         assert "Execution FAILED." in res_fail["signals_log"]
+
+
+@pytest.fixture
+def simulation_params_factory():
+    """Build valid run_simulation_async parameter dicts with per-test overrides."""
+
+    def _build(**overrides: Any) -> dict[str, Any]:
+        params: dict[str, Any] = {
+            "alphabot_short_sma": 5,
+            "alphabot_long_sma": 30,
+            "alphabot_trade_qty": 100,
+            "sim_days": 3,
+            "sim_initial_cash": 100_000.0,
+            "sim_initial_price": 100.0,
+            "sim_volatility": 0.02,
+            "sim_trend": 0.0005,
+            "riskguard_url": "http://127.0.0.1:8080",
+            "riskguard_max_pos_size": 10_000.0,
+            "riskguard_max_concentration": 50,
+            "alphabot_url": "http://127.0.0.1:8081",
+        }
+        params.update(overrides)
+        return params
+
+    return _build
+
+
+@pytest.mark.asyncio
+async def test_concurrent_simulations_isolate_detailed_logs(
+    simulation_params_factory,
+) -> None:
+    """Concurrent run_simulation_async calls must not drop or cross-contaminate logs."""
+    import asyncio
+    import logging
+
+    from simulator.main import SIMULATOR_LOGIC_LOGGER, run_simulation_async
+
+    async def interleaved_a2a_call(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        # Force event-loop interleaving between concurrent simulation runs.
+        await asyncio.sleep(0.01)
+        sim_logger = kwargs["sim_logger"]
+        alphabot_url = kwargs["alphabot_url"]
+        day = kwargs["day"]
+        sim_logger.info(f"marker={alphabot_url} day={day}")
+        return {
+            "approved_trade": None,
+            "rejected_trade": None,
+            "reason": f"Checked {alphabot_url}",
+            "error": None,
+        }
+
+    params_a = simulation_params_factory(
+        alphabot_url="http://alphabot-a.local",
+        sim_days=2,
+    )
+    params_b = simulation_params_factory(
+        alphabot_url="http://alphabot-b.local",
+        sim_days=3,
+    )
+
+    global_logger = logging.getLogger(SIMULATOR_LOGIC_LOGGER)
+    initial_handlers = list(global_logger.handlers)
+    initial_logger_count = len(logging.Logger.manager.loggerDict)
+
+    with patch(
+        "simulator.main._call_alphabot_a2a",
+        side_effect=interleaved_a2a_call,
+    ):
+        res_a, res_b = await asyncio.gather(
+            run_simulation_async(params_a),
+            run_simulation_async(params_b),
+        )
+
+    assert res_a["success"] is True
+    assert res_b["success"] is True
+
+    # Both runs must capture their own logs without bleeding into each other.
+    assert "http://alphabot-a.local" in res_a["detailed_log"]
+    assert "marker=http://alphabot-a.local day=2" in res_a["detailed_log"]
+    assert "http://alphabot-b.local" not in res_a["detailed_log"]
+
+    assert "http://alphabot-b.local" in res_b["detailed_log"]
+    assert "marker=http://alphabot-b.local day=3" in res_b["detailed_log"]
+    assert "http://alphabot-a.local" not in res_b["detailed_log"]
+
+    # Global logger registry and shared SimulatorLogic logger must not be leaked or mutated.
+    assert list(global_logger.handlers) == initial_handlers
+    assert len(logging.Logger.manager.loggerDict) == initial_logger_count
