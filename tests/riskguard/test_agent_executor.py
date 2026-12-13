@@ -7,13 +7,12 @@ import pytest
 from a2a.helpers import get_data_parts, new_data_part
 from a2a.server.agent_execution import RequestContext
 from a2a.server.context import ServerCallContext
-from a2a.server.events import EventQueueLegacy
 from a2a.types import Message, Role, TaskState
 from a2a.types import SendMessageRequest as MessageSendParams
 from a2a.types.a2a_pb2 import TaskArtifactUpdateEvent, TaskStatusUpdateEvent
 
 from riskguard.agent_executor import RiskGuardAgentExecutor
-from tests.conftest import get_executor_results
+from tests.conftest import RecordingEventQueue, get_executor_results
 
 
 @pytest.mark.asyncio
@@ -168,83 +167,41 @@ async def test_execute_adk_runner_exception(
 
 
 @pytest.mark.asyncio
-async def test_execute_session_continuity(
+async def test_riskguard_executor_real_runner_auto_creates_and_cleans_up_session(
     riskguard_message_factory,
-    mock_runner_factory,
     event_queue,
-    adk_session,
-    adk_mock_riskguard_generator,
 ) -> None:
-    """Test that RiskGuard reuses an existing session if present."""
-    mock_runner_instance = mock_runner_factory("riskguard.agent_executor")
-    request_message = riskguard_message_factory()
-
-    mock_runner_instance.session_service.get_session = AsyncMock(
-        return_value=adk_session,
-    )
-    mock_runner_instance.session_service.create_session = AsyncMock()
-    mock_runner_instance.run_async.return_value = adk_mock_riskguard_generator(
-        result_name="risk_check_result",
-        result_data={"approved": True, "reason": "Session test"},
-    )
-
+    """Seam test: real ADK Runner(auto_create_session=True) evaluates a trade and deletes its ephemeral session."""
     executor = RiskGuardAgentExecutor()
-    executor._adk_runner = mock_runner_instance
-    await executor.execute(
-        context=RequestContext(
-            ServerCallContext(),
-            request=MessageSendParams(message=request_message),
-            context_id="test-existing-session-456",
-            task_id="test-task-123",
-        ),
-        event_queue=event_queue,
+    request_message = riskguard_message_factory(
+        trade_proposal={
+            "action": "BUY",
+            "ticker": "TECH",
+            "quantity": 10,
+            "price": 100.0,
+        },
+        portfolio_state={"cash": 50000.0, "shares": 0, "total_value": 50000.0},
     )
 
-    mock_runner_instance.session_service.get_session.assert_called_once()
-    mock_runner_instance.session_service.create_session.assert_not_called()
-    await get_executor_results(event_queue)
-    await event_queue.close()
+    try:
+        await executor.execute(
+            context=_make_request_context(
+                request_message,
+                context_id="real-runner-ctx",
+                task_id="real-runner-task",
+            ),
+            event_queue=event_queue,
+        )
+        enqueued_message, _ = await get_executor_results(event_queue)
+        await event_queue.close()
 
-
-@pytest.mark.asyncio
-async def test_execute_get_session_exception_fallback(
-    riskguard_message_factory,
-    mock_runner_factory,
-    event_queue,
-    adk_session,
-    adk_mock_riskguard_generator,
-) -> None:
-    """Test that if get_session raises an exception, the executor falls back to create_session."""
-    mock_runner_instance = mock_runner_factory("riskguard.agent_executor")
-    request_message = riskguard_message_factory()
-
-    mock_runner_instance.session_service.get_session = AsyncMock(
-        side_effect=Exception("DB Connection Error"),
-    )
-    mock_runner_instance.session_service.create_session = AsyncMock(
-        return_value=adk_session,
-    )
-    mock_runner_instance.run_async.return_value = adk_mock_riskguard_generator(
-        result_name="risk_check_result",
-        result_data={"approved": True, "reason": "Fallback test"},
-    )
-
-    executor = RiskGuardAgentExecutor()
-    executor._adk_runner = mock_runner_instance
-    await executor.execute(
-        context=RequestContext(
-            ServerCallContext(),
-            request=MessageSendParams(message=request_message),
-            context_id="test-existing-session-456",
-            task_id="test-task-123",
-        ),
-        event_queue=event_queue,
-    )
-
-    mock_runner_instance.session_service.get_session.assert_called_once()
-    mock_runner_instance.session_service.create_session.assert_called_once()
-    await get_executor_results(event_queue)
-    await event_queue.close()
+        assert isinstance(enqueued_message, TaskArtifactUpdateEvent)
+        data_parts = get_data_parts(enqueued_message.artifact.parts)
+        assert len(data_parts) == 1
+        assert data_parts[0]["approved"] is True
+        assert await _list_sessions(executor._adk_runner) == []
+    finally:
+        await executor.close()
 
 
 @pytest.mark.asyncio
@@ -361,6 +318,8 @@ async def test_riskguard_executor_deletes_session_after_execution(
         result_name="risk_check_result",
         result_data={"approved": True, "reason": "OK"},
     )
+    spy_delete = AsyncMock(wraps=mock_runner_instance.session_service.delete_session)
+    mock_runner_instance.session_service.delete_session = spy_delete
 
     executor = RiskGuardAgentExecutor()
     executor._adk_runner = mock_runner_instance
@@ -376,6 +335,10 @@ async def test_riskguard_executor_deletes_session_after_execution(
     await get_executor_results(event_queue)
     await event_queue.close()
 
+    spy_delete.assert_awaited_once()
+    assert spy_delete.call_args.kwargs["session_id"].startswith(
+        "ephemeral-ctx-1:task-1:"
+    )
     assert await _list_sessions(mock_runner_instance) == []
 
 
@@ -399,6 +362,8 @@ async def test_riskguard_executor_deletes_session_on_runner_exception(
     """Ephemeral ADK session is still deleted in finally when run_async raises."""
     mock_runner_instance = mock_runner_factory("riskguard.agent_executor")
     mock_runner_instance.run_async.side_effect = RuntimeError("runner boom")
+    spy_delete = AsyncMock(wraps=mock_runner_instance.session_service.delete_session)
+    mock_runner_instance.session_service.delete_session = spy_delete
 
     executor = RiskGuardAgentExecutor()
     executor._adk_runner = mock_runner_instance
@@ -416,6 +381,10 @@ async def test_riskguard_executor_deletes_session_on_runner_exception(
 
     assert isinstance(enqueued_message, TaskStatusUpdateEvent)
     assert enqueued_message.status.state == TaskState.TASK_STATE_FAILED
+    spy_delete.assert_awaited_once()
+    assert spy_delete.call_args.kwargs["session_id"].startswith(
+        "ephemeral-err-ctx:task-err:",
+    )
     assert await _list_sessions(mock_runner_instance) == []
 
 
@@ -462,6 +431,8 @@ async def test_riskguard_executor_concurrent_same_context_and_task_id(
 ) -> None:
     """Concurrent requests sharing context_id and task_id get distinct UUID sessions."""
     mock_runner_instance = mock_runner_factory("riskguard.agent_executor")
+    spy_delete = AsyncMock(wraps=mock_runner_instance.session_service.delete_session)
+    mock_runner_instance.session_service.delete_session = spy_delete
     seen_session_ids: list[str] = []
 
     def interleaved_run_async(**kwargs):
@@ -482,7 +453,7 @@ async def test_riskguard_executor_concurrent_same_context_and_task_id(
     executor = RiskGuardAgentExecutor()
     executor._adk_runner = mock_runner_instance
 
-    q1, q2 = EventQueueLegacy(), EventQueueLegacy()
+    q1, q2 = RecordingEventQueue(), RecordingEventQueue()
     ctx1 = _make_request_context(
         riskguard_message_factory(),
         context_id="shared-ctx",
@@ -504,4 +475,6 @@ async def test_riskguard_executor_concurrent_same_context_and_task_id(
     assert isinstance(msg2, TaskArtifactUpdateEvent)
     assert len(seen_session_ids) == 2
     assert len(set(seen_session_ids)) == 2
+    deleted_ids = {call.kwargs["session_id"] for call in spy_delete.call_args_list}
+    assert deleted_ids == set(seen_session_ids)
     assert await _list_sessions(mock_runner_instance) == []

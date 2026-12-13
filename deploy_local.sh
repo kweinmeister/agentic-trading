@@ -3,6 +3,9 @@
 # Exit immediately if a command exits with a non-zero status.
 set -e
 
+# Disable deprecated legacy A2A OpenTelemetry instrumentation unless explicitly opted in.
+export OTEL_INSTRUMENTATION_A2A_SDK_ENABLED="${OTEL_INSTRUMENTATION_A2A_SDK_ENABLED:-false}"
+
 echo "Starting local services..."
 
 # Ensure we are in the project root directory (where the script is located)

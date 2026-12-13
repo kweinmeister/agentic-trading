@@ -6,7 +6,6 @@ import pytest
 from a2a.helpers import get_data_parts, new_data_part
 from a2a.server.agent_execution import RequestContext
 from a2a.server.context import ServerCallContext
-from a2a.server.events import EventQueueLegacy
 from a2a.types import (
     Message,
     Role,
@@ -21,7 +20,7 @@ from google.genai import types as genai_types
 
 from alphabot.a2a_risk_tool import A2ARiskCheckTool
 from alphabot.agent_executor import AlphaBotAgentExecutor
-from tests.conftest import get_executor_results
+from tests.conftest import RecordingEventQueue, get_executor_results
 
 
 @pytest.mark.asyncio
@@ -454,7 +453,7 @@ async def test_alphabot_executor_evicts_oldest_session(
         ("sim-ctx-0", "task-0b"),
         ("sim-ctx-2", "task-2"),
     ]:
-        q = EventQueueLegacy()
+        q = RecordingEventQueue()
         ctx = RequestContext(
             ServerCallContext(),
             request=MessageSendParams(message=alphabot_message_factory()),

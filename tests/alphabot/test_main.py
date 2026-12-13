@@ -87,6 +87,7 @@ def test_alphabot_agent_card_wiring() -> None:
         skill = agent_card.skills[0]
         assert skill.id == "provide_trade_signal"
         assert skill.name == "Provide Trade Signal"
+        assert list(skill.tags) == ["trading", "signals"]
         assert agent_card.default_input_modes == ["data"]
         assert agent_card.default_output_modes == ["data"]
 
@@ -121,10 +122,13 @@ def test_alphabot_fastapi_lifespan_closes_real_executor_chain(
     """Full shutdown seam: FastAPI lifespan -> Executor -> Agent -> A2ARiskCheckTool -> httpx."""
     executor = AlphaBotAgentExecutor()
     executor._adk_runner.close = AsyncMock()
+    mock_handler = MagicMock()
+    mock_handler.aclose = AsyncMock()
 
     with patch("httpx.AsyncClient.aclose", new_callable=AsyncMock) as mock_aclose:
-        app = create_app(MagicMock(), MagicMock(), agent_executor=executor)
+        app = create_app(MagicMock(), mock_handler, agent_executor=executor)
         with TestClient(app):
             mock_aclose.assert_not_called()
+        mock_handler.aclose.assert_awaited_once()
         mock_aclose.assert_awaited_once()
         executor._adk_runner.close.assert_awaited_once()

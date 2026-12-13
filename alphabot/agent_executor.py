@@ -10,7 +10,6 @@ from a2a.server.events import EventQueue
 from a2a.server.tasks.task_updater import TaskUpdater
 from a2a.types import Part, Task, TaskState, TaskStatus
 from google.adk import Runner
-from google.adk.memory import InMemoryMemoryService
 from google.adk.sessions import InMemorySessionService, Session
 from google.genai import types as genai_types
 from pydantic import ValidationError
@@ -36,7 +35,6 @@ class AlphaBotAgentExecutor(AgentExecutor):
             app_name="alphabot_adk_runner",
             agent=self._adk_agent,
             session_service=InMemorySessionService(),
-            memory_service=InMemoryMemoryService(),
         )
         self._max_sessions = max_sessions
         self._session_order: OrderedDict[str, None] = OrderedDict()

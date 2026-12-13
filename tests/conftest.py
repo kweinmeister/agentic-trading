@@ -1,11 +1,16 @@
 """Global fixtures for all tests."""
 
+import os
+
+# Disable legacy A2A OpenTelemetry instrumentation before importing a2a-sdk.
+os.environ.setdefault("OTEL_INSTRUMENTATION_A2A_SDK_ENABLED", "false")
+
 from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
 import pytest_asyncio
-from a2a.server.events import EventQueueLegacy
+from a2a.server.events import EventQueue
 from a2a.types.a2a_pb2 import AgentCard
 from google.adk.agents import BaseAgent  # Import BaseAgent for type hinting
 from google.adk.agents.invocation_context import InvocationContext
@@ -16,10 +21,27 @@ from google.genai import types as genai_types
 from common.models import PortfolioState, TradeProposal
 
 
+class RecordingEventQueue(EventQueue):
+    """Minimal EventQueue test double replacing deprecated EventQueueLegacy."""
+
+    def __init__(self) -> None:
+        self.events: list[Any] = []
+        self._closed = False
+
+    async def enqueue_event(self, event: Any) -> None:
+        self.events.append(event)
+
+    async def close(self) -> None:
+        self._closed = True
+
+    def is_closed(self) -> bool:
+        return self._closed
+
+
 @pytest.fixture
-def event_queue() -> EventQueueLegacy:
-    """Provide a new EventQueue instance for each test."""
-    return EventQueueLegacy()
+def event_queue() -> RecordingEventQueue:
+    """Provide a new RecordingEventQueue instance for each test."""
+    return RecordingEventQueue()
 
 
 @pytest.fixture
@@ -38,7 +60,7 @@ def test_agent_card() -> AgentCard:
                 name="Test Skill",
                 description="A test skill.",
                 examples=["Test example"],
-                tags=[],
+                tags=["trading", "test"],
             ),
         ],
         default_input_modes=["data"],
@@ -350,17 +372,11 @@ def mock_simulator_a2a():
         }
 
 
-async def get_executor_results(event_queue):
+async def get_executor_results(event_queue: RecordingEventQueue):
     from a2a.types import TaskState
     from a2a.types.a2a_pb2 import TaskArtifactUpdateEvent, TaskStatusUpdateEvent
 
-    events = []
-    # Note: EventQueueLegacy in A2A SDK v1.0 does not define an 'is_empty()' or 'empty()'
-    # method, so checking event_queue.queue.empty() is the only synchronous way to check.
-    while not event_queue.queue.empty():
-        ev = await event_queue.dequeue_event()
-        events.append(ev)
-        event_queue.task_done()
+    events = list(event_queue.events)
     artifact_ev = next(
         (
             e
