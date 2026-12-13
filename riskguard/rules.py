@@ -123,11 +123,9 @@ def check_trade_risk_logic(
             logger.warning(f"REJECTED - {reason}")
             return RiskCheckResult(approved=False, reason=reason)
 
-        # Rule 2 (SELL): Max Position Size per Trade (Check after sufficient shares)
-        if proposed_trade_value > max_pos_size:  # Use parameter
-            reason = f"Exceeds max position size per trade (${proposed_trade_value:.2f} > ${max_pos_size:.2f})"
-            logger.warning(f"REJECTED - {reason}")
-            return RiskCheckResult(approved=False, reason=reason)
+        # Max position size is intentionally not enforced on SELL orders:
+        # selling already-held shares reduces exposure and must not be blocked
+        # if the position has appreciated above max_pos_size.
 
     else:
         logger.warning(f"Unknown trade action '{action}'.")

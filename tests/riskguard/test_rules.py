@@ -210,3 +210,131 @@ def test_check_trade_risk_logic_scenarios(
 
     assert result.approved == expected_approved
     assert expected_reason in result.reason
+
+
+@pytest.fixture
+def sell_scenario_factory():
+    """Build a SELL TradeProposal and matching PortfolioState for risk rule tests."""
+
+    def _build(
+        *,
+        sell_qty: int,
+        held_shares: int,
+        price: float,
+        cash: float = 90_100.0,
+    ) -> tuple[TradeProposal, PortfolioState]:
+        proposal = TradeProposal(
+            action="SELL",
+            ticker="TECH",
+            quantity=sell_qty,
+            price=price,
+        )
+        portfolio = PortfolioState(
+            cash=cash,
+            shares=held_shares,
+            total_value=cash + held_shares * price,
+        )
+        return proposal, portfolio
+
+    return _build
+
+
+@pytest.mark.parametrize(
+    (
+        "sell_qty",
+        "held_shares",
+        "price",
+        "max_pos_size",
+        "expected_approved",
+        "expected_reason",
+    ),
+    [
+        pytest.param(
+            100,
+            100,
+            101.0,
+            10_000.0,
+            True,
+            "Trade adheres to risk rules.",
+            id="full-close-above-default-max-pos-size",
+        ),
+        pytest.param(
+            100,
+            100,
+            200.0,
+            5_000.0,
+            True,
+            "Trade adheres to risk rules.",
+            id="full-close-well-above-custom-max-pos-size",
+        ),
+        pytest.param(
+            100,
+            200,
+            150.0,
+            10_000.0,
+            True,
+            "Trade adheres to risk rules.",
+            id="partial-close-above-max-pos-size",
+        ),
+        pytest.param(
+            100,
+            100,
+            100.0,
+            10_000.0,
+            True,
+            "Trade adheres to risk rules.",
+            id="full-close-at-exact-max-pos-size-boundary",
+        ),
+        pytest.param(
+            50,
+            100,
+            80.0,
+            10_000.0,
+            True,
+            "Trade adheres to risk rules.",
+            id="partial-close-below-max-pos-size",
+        ),
+        pytest.param(
+            100,
+            50,
+            150.0,
+            10_000.0,
+            False,
+            "Insufficient shares to sell",
+            id="rejects-sell-exceeding-held-shares-above-cap",
+        ),
+        pytest.param(
+            10,
+            0,
+            100.0,
+            10_000.0,
+            False,
+            "Insufficient shares to sell",
+            id="rejects-sell-with-zero-shares-held",
+        ),
+    ],
+)
+def test_sell_closing_existing_position_not_blocked_by_max_pos_size(
+    sell_scenario_factory,
+    sell_qty: int,
+    held_shares: int,
+    price: float,
+    max_pos_size: float,
+    expected_approved: bool,
+    expected_reason: str,
+) -> None:
+    """Risk-reducing SELLs of held shares should not be rejected by max_pos_size (#175)."""
+    proposal, portfolio = sell_scenario_factory(
+        sell_qty=sell_qty,
+        held_shares=held_shares,
+        price=price,
+    )
+
+    result = check_trade_risk_logic(
+        trade_proposal=proposal,
+        portfolio_state=portfolio,
+        max_pos_size=max_pos_size,
+    )
+
+    assert result.approved is expected_approved
+    assert expected_reason in result.reason
