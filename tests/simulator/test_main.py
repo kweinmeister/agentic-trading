@@ -736,31 +736,29 @@ async def test_concurrent_simulations_isolate_detailed_logs(
 
     from simulator.main import SIMULATOR_LOGIC_LOGGER, run_simulation_async
 
+    url_a = "http://alphabot-a.local"
+    url_b = "http://alphabot-b.local"
+
     async def interleaved_a2a_call(*args: Any, **kwargs: Any) -> dict[str, Any]:
         # Force event-loop interleaving between concurrent simulation runs.
         await asyncio.sleep(0.01)
         sim_logger = kwargs["sim_logger"]
-        alphabot_url = kwargs["alphabot_url"]
+        run_id = "run-a" if kwargs["alphabot_url"] == url_a else "run-b"
         day = kwargs["day"]
-        sim_logger.info(f"marker={alphabot_url} day={day}")
+        sim_logger.info(f"marker={run_id} day={day}")
         return {
             "approved_trade": None,
             "rejected_trade": None,
-            "reason": f"Checked {alphabot_url}",
+            "reason": f"Checked {run_id}",
             "error": None,
         }
 
-    params_a = simulation_params_factory(
-        alphabot_url="http://alphabot-a.local",
-        sim_days=2,
-    )
-    params_b = simulation_params_factory(
-        alphabot_url="http://alphabot-b.local",
-        sim_days=3,
-    )
+    params_a = simulation_params_factory(alphabot_url=url_a, sim_days=2)
+    params_b = simulation_params_factory(alphabot_url=url_b, sim_days=3)
 
     global_logger = logging.getLogger(SIMULATOR_LOGIC_LOGGER)
     initial_handlers = list(global_logger.handlers)
+    initial_propagate = global_logger.propagate
     initial_logger_count = len(logging.Logger.manager.loggerDict)
 
     with patch(
@@ -776,14 +774,20 @@ async def test_concurrent_simulations_isolate_detailed_logs(
     assert res_b["success"] is True
 
     # Both runs must capture their own logs without bleeding into each other.
-    assert "http://alphabot-a.local" in res_a["detailed_log"]
-    assert "marker=http://alphabot-a.local day=2" in res_a["detailed_log"]
-    assert "http://alphabot-b.local" not in res_a["detailed_log"]
+    lines_a = res_a["detailed_log"].splitlines()
+    lines_b = res_b["detailed_log"].splitlines()
 
-    assert "http://alphabot-b.local" in res_b["detailed_log"]
-    assert "marker=http://alphabot-b.local day=3" in res_b["detailed_log"]
-    assert "http://alphabot-a.local" not in res_b["detailed_log"]
+    assert f"INFO:SimulatorLogic: Using AlphaBot Service URL: {url_a}" in lines_a
+    assert "INFO:SimulatorLogic: marker=run-a day=2" in lines_a
+    assert f"INFO:SimulatorLogic: Using AlphaBot Service URL: {url_b}" not in lines_a
+    assert all("marker=run-b" not in line for line in lines_a)
+
+    assert f"INFO:SimulatorLogic: Using AlphaBot Service URL: {url_b}" in lines_b
+    assert "INFO:SimulatorLogic: marker=run-b day=3" in lines_b
+    assert f"INFO:SimulatorLogic: Using AlphaBot Service URL: {url_a}" not in lines_b
+    assert all("marker=run-a" not in line for line in lines_b)
 
     # Global logger registry and shared SimulatorLogic logger must not be leaked or mutated.
     assert list(global_logger.handlers) == initial_handlers
+    assert global_logger.propagate is initial_propagate
     assert len(logging.Logger.manager.loggerDict) == initial_logger_count
