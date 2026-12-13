@@ -1,0 +1,77 @@
+---
+# Lint and build-verify all service Dockerfiles when container or dependency files change.
+
+name: Docker
+
+"on":
+  push:
+    branches: ["main"]
+    paths:
+      - "Dockerfile.*"
+      - ".dockerignore"
+      - "pyproject.toml"
+      - "uv.lock"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "Dockerfile.*"
+      - ".dockerignore"
+      - "pyproject.toml"
+      - "uv.lock"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: "${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Lint Dockerfile.alphabot
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # ratchet:hadolint/hadolint-action@v3.5.0
+        with:
+          dockerfile: Dockerfile.alphabot
+
+      - name: Lint Dockerfile.riskguard
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # ratchet:hadolint/hadolint-action@v3.5.0
+        with:
+          dockerfile: Dockerfile.riskguard
+
+      - name: Lint Dockerfile.simulator
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # ratchet:hadolint/hadolint-action@v3.5.0
+        with:
+          dockerfile: Dockerfile.simulator
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - alphabot
+          - riskguard
+          - simulator
+
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build ${{ matrix.service }} image
+        run: docker build -f "Dockerfile.${{ matrix.service }}" -t "agentic-trading-${{ matrix.service }}:ci" .
