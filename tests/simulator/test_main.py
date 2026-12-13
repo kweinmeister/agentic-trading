@@ -936,7 +936,7 @@ async def test_run_simulation_async_disables_http_redirects(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("events", "expected_field", "expected_substring"),
+    ("events", "expected_field", "expected_reason"),
     [
         pytest.param(
             [
@@ -966,20 +966,6 @@ async def test_run_simulation_async_disables_http_redirects(
             "rejected_trade",
             "Over limit",
             id="artifact-update-rejected-trade",
-        ),
-        pytest.param(
-            [
-                StreamResponse(
-                    artifact_update=TaskArtifactUpdateEvent(
-                        artifact=Artifact(
-                            artifact_id="art-empty", name="response", parts=[]
-                        ),
-                    ),
-                ),
-            ],
-            "error",
-            "AlphaBot Response Format Issue or No Decision",
-            id="artifact-update-empty-parts",
         ),
         pytest.param(
             [
@@ -1021,6 +1007,60 @@ async def test_run_simulation_async_disables_http_redirects(
             "Task approved",
             id="ignored-artifact-then-task-approved",
         ),
+    ],
+)
+async def test_call_alphabot_a2a_stream_trade_outcomes(
+    mock_simulator_a2a,
+    test_agent_card,
+    mock_a2a_send_message_generator,
+    simulation_params_factory,
+    events: list[StreamResponse],
+    expected_field: str,
+    expected_reason: str,
+) -> None:
+    """_call_alphabot_a2a extracts approved and rejected trade outcomes from artifact and task events."""
+    mock_simulator_a2a[
+        "mock_resolver_instance"
+    ].get_agent_card.return_value = test_agent_card
+    mock_simulator_a2a[
+        "mock_a2a_client"
+    ].send_message = mock_a2a_send_message_generator(*events)
+
+    outcome = await _call_alphabot_a2a(
+        client_factory=mock_simulator_a2a["mock_factory_instance"],
+        httpx_client=AsyncMock(),
+        alphabot_url="http://127.0.0.1:8081",
+        session_id="session-stream",
+        day=1,
+        current_price=100.0,
+        historical_prices=[95.0, 100.0],
+        portfolio=PortfolioState(cash=10000.0),
+        params=simulation_params_factory(),
+        sim_logger=MagicMock(),
+    )
+
+    assert outcome["error"] is None
+    assert outcome[expected_field] is not None
+    assert outcome["reason"] == expected_reason
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("events", "expected_error"),
+    [
+        pytest.param(
+            [
+                StreamResponse(
+                    artifact_update=TaskArtifactUpdateEvent(
+                        artifact=Artifact(
+                            artifact_id="art-empty", name="response", parts=[]
+                        ),
+                    ),
+                ),
+            ],
+            "AlphaBot Response Format Issue or No Decision",
+            id="artifact-update-empty-parts",
+        ),
         pytest.param(
             [
                 StreamResponse(
@@ -1035,7 +1075,6 @@ async def test_run_simulation_async_disables_http_redirects(
                     ),
                 ),
             ],
-            "error",
             "AlphaBot Response Format Issue or No Decision",
             id="task-response-artifact-empty",
         ),
@@ -1055,49 +1094,101 @@ async def test_run_simulation_async_disables_http_redirects(
                     ),
                 ),
             ],
-            "error",
             "AlphaBot task execution failed: bad input",
             id="task-failed-with-message",
         ),
+        pytest.param(
+            [
+                StreamResponse(
+                    task=Task(
+                        id="task-fail-no-msg",
+                        status=TaskStatus(state=TaskState.TASK_STATE_FAILED),
+                    ),
+                ),
+            ],
+            "AlphaBot task execution failed: AlphaBot task execution failed.",
+            id="task-failed-without-message",
+        ),
     ],
 )
-async def test_call_alphabot_a2a_artifact_and_task_stream_events(
+async def test_call_alphabot_a2a_stream_errors(
     mock_simulator_a2a,
     test_agent_card,
+    mock_a2a_send_message_generator,
     simulation_params_factory,
     events: list[StreamResponse],
-    expected_field: str,
-    expected_substring: str,
+    expected_error: str,
 ) -> None:
-    """_call_alphabot_a2a handles artifact_update, task artifacts, and task failures, and caches clients."""
+    """_call_alphabot_a2a reports errors for empty response artifacts and failed task events."""
     mock_simulator_a2a[
         "mock_resolver_instance"
     ].get_agent_card.return_value = test_agent_card
-
-    async def _stream(*_args, **_kwargs):
-        for ev in events:
-            yield ev
-
-    mock_simulator_a2a["mock_a2a_client"].send_message = _stream
-    cache: dict[str, Any] = {}
+    mock_simulator_a2a[
+        "mock_a2a_client"
+    ].send_message = mock_a2a_send_message_generator(*events)
 
     outcome = await _call_alphabot_a2a(
         client_factory=mock_simulator_a2a["mock_factory_instance"],
         httpx_client=AsyncMock(),
         alphabot_url="http://127.0.0.1:8081",
-        session_id="session-stream",
+        session_id="session-stream-err",
         day=1,
         current_price=100.0,
         historical_prices=[95.0, 100.0],
         portfolio=PortfolioState(cash=10000.0),
         params=simulation_params_factory(),
         sim_logger=MagicMock(),
-        cache=cache,
     )
 
+    assert outcome["error"] == expected_error
+
+
+@pytest.mark.asyncio
+async def test_call_alphabot_a2a_reuses_cached_client(
+    mock_simulator_a2a,
+    test_agent_card,
+    mock_a2a_send_message_generator,
+    simulation_params_factory,
+) -> None:
+    """_call_alphabot_a2a reuses the cached A2A client across days without re-resolving AgentCard."""
+    resolver = mock_simulator_a2a["mock_resolver_instance"]
+    resolver.get_agent_card.return_value = test_agent_card
+    factory = mock_simulator_a2a["mock_factory_instance"]
+    cached_msg = Message(
+        message_id="msg-cached",
+        role=Role.ROLE_AGENT,
+        parts=[
+            new_data_part(
+                TradeOutcome(
+                    status=TradeStatus.NO_ACTION,
+                    reason="Cached OK",
+                ).model_dump(mode="json"),
+            ),
+        ],
+    )
+    mock_simulator_a2a[
+        "mock_a2a_client"
+    ].send_message = mock_a2a_send_message_generator(cached_msg)
+    cache: dict[str, Any] = {}
+    params = simulation_params_factory()
+    portfolio = PortfolioState(cash=10000.0)
+
+    for day in (1, 2):
+        outcome = await _call_alphabot_a2a(
+            client_factory=factory,
+            httpx_client=AsyncMock(),
+            alphabot_url="http://127.0.0.1:8081",
+            session_id="session-cache",
+            day=day,
+            current_price=100.0,
+            historical_prices=[95.0, 100.0],
+            portfolio=portfolio,
+            params=params,
+            sim_logger=MagicMock(),
+            cache=cache,
+        )
+        assert outcome["reason"] == "Cached OK"
+
     assert "a2a_client" in cache
-    assert outcome[expected_field] is not None
-    if expected_field == "error":
-        assert expected_substring in outcome["error"]
-    else:
-        assert outcome["reason"] == expected_substring
+    resolver.get_agent_card.assert_awaited_once()
+    factory.create.assert_called_once_with(test_agent_card)

@@ -812,6 +812,7 @@ async def test_run_async_stream_event_variants(
     tool_context: ToolContext,
     mock_alphabot_a2a,
     test_agent_card: AgentCard,
+    mock_a2a_send_message_generator,
     risk_check_args_factory,
     events: list[StreamResponse],
     expected_approved: bool,
@@ -821,12 +822,9 @@ async def test_run_async_stream_event_variants(
     mock_alphabot_a2a[
         "mock_resolver_instance"
     ].get_agent_card.return_value = test_agent_card
-
-    async def _stream(*_args, **_kwargs):
-        for ev in events:
-            yield ev
-
-    mock_alphabot_a2a["mock_a2a_client"].send_message = _stream
+    mock_alphabot_a2a["mock_a2a_client"].send_message = mock_a2a_send_message_generator(
+        *events,
+    )
 
     event = await risk_check_tool.run_async(
         args=risk_check_args_factory(include_risk_params=False),

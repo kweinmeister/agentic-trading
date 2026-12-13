@@ -3,11 +3,13 @@
 from contextlib import asynccontextmanager
 from typing import Protocol
 
+from a2a.server.request_handlers import RequestHandler
 from a2a.server.routes import (
     create_agent_card_routes,
     create_jsonrpc_routes,
     create_rest_routes,
 )
+from a2a.types import AgentCard
 from fastapi import FastAPI
 
 
@@ -20,8 +22,8 @@ class CloseableExecutor(Protocol):
 
 
 def create_a2a_app(
-    agent_card,
-    request_handler,
+    agent_card: AgentCard,
+    request_handler: RequestHandler,
     agent_executor: CloseableExecutor | None = None,
 ) -> FastAPI:
     """Create a FastAPI app with mounted A2A routes and shutdown lifecycle."""
