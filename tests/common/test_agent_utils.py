@@ -5,6 +5,7 @@ import os
 from unittest.mock import MagicMock, patch
 
 import pytest
+from a2a.types import AgentInterface
 from google.adk.agents.invocation_context import InvocationContext
 from pydantic import BaseModel, Field
 
@@ -283,6 +284,27 @@ def test_validate_service_url_valid(
             id="rejects-nul-control-character",
         ),
         pytest.param(
+            "http:///path",
+            None,
+            {},
+            "valid hostname",
+            id="rejects-missing-hostname",
+        ),
+        pytest.param(
+            "http://127.0.0.1\\@evil.com",
+            None,
+            {},
+            "control characters or backslashes",
+            id="rejects-backslash",
+        ),
+        pytest.param(
+            "http://127.0.0.1:8080/\x7fevil",
+            None,
+            {},
+            "control characters",
+            id="rejects-del-control-character",
+        ),
+        pytest.param(
             "http://127.0.0.1:8080/\r\nX-Injected: 1",
             None,
             {},
@@ -336,3 +358,34 @@ def test_validate_agent_card_urls_accepts_allowlisted_interface(
             test_agent_card,
             configured_url="https://riskguard.run.app",
         )
+
+
+def test_validate_agent_card_urls_rejects_second_interface_ssrf(
+    test_agent_card,
+) -> None:
+    """A valid first interface must not mask an SSRF URL on a subsequent interface."""
+    test_agent_card.supported_interfaces[
+        0
+    ].url = "https://riskguard.run.app/a2a/jsonrpc"
+    test_agent_card.supported_interfaces.append(
+        AgentInterface(
+            protocol_binding="HTTP+JSON",
+            protocol_version="1.0",
+            url="http://169.254.169.254/a2a/rest",
+        ),
+    )
+    with (
+        patch.dict(os.environ, {"K_SERVICE": "alphabot-service"}, clear=True),
+        pytest.raises(ValueError, match="metadata host"),
+    ):
+        validate_agent_card_urls(
+            test_agent_card,
+            configured_url="https://riskguard.run.app",
+        )
+
+
+@pytest.mark.parametrize("interfaces", [[], None], ids=["empty", "none"])
+def test_validate_agent_card_urls_handles_empty_interfaces(interfaces) -> None:
+    """AgentCard with no supported_interfaces passes cleanly."""
+    card = MagicMock(supported_interfaces=interfaces)
+    validate_agent_card_urls(card, configured_url="http://127.0.0.1:8080")

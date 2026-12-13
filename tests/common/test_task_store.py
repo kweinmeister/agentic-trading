@@ -1,5 +1,7 @@
 """Tests for BoundedInMemoryTaskStore."""
 
+import asyncio
+
 import pytest
 from a2a.server.context import ServerCallContext
 from a2a.types import Task, TaskState, TaskStatus
@@ -65,3 +67,34 @@ async def test_bounded_task_store_delete_removes_from_tracker(
     assert await bounded_store.get("t1", call_context) is None
     assert await bounded_store.get("t2", call_context) is not None
     assert await bounded_store.get("t3", call_context) is not None
+
+
+@pytest.mark.asyncio
+async def test_bounded_task_store_delete_missing_id_is_noop(
+    bounded_store: BoundedInMemoryTaskStore,
+    call_context: ServerCallContext,
+) -> None:
+    """Deleting a non-existent task ID succeeds without corrupting existing tasks."""
+    await bounded_store.save(_make_task("t1"), call_context)
+    await bounded_store.delete("nonexistent", call_context)
+
+    assert await bounded_store.get("t1", call_context) is not None
+    assert len(bounded_store._task_order) == 1
+
+
+@pytest.mark.asyncio
+async def test_bounded_task_store_concurrent_saves_respect_max_tasks(
+    call_context: ServerCallContext,
+) -> None:
+    """Concurrent saves stay strictly bounded at max_tasks."""
+    max_tasks = 5
+    store = BoundedInMemoryTaskStore(max_tasks=max_tasks)
+    await asyncio.gather(
+        *(store.save(_make_task(f"t-{i}"), call_context) for i in range(25)),
+    )
+
+    assert len(store._task_order) == max_tasks
+    present = [
+        i for i in range(25) if await store.get(f"t-{i}", call_context) is not None
+    ]
+    assert len(present) == max_tasks

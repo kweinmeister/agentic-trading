@@ -1,8 +1,10 @@
 """Tests for the simulator's main application."""
 
+import os
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 from a2a.client import ClientFactory
 from a2a.helpers import new_data_part
@@ -14,7 +16,7 @@ from fastapi.testclient import TestClient
 
 import common.config as defaults
 from common.models import TradeOutcome, TradeProposal, TradeStatus
-from simulator.main import _call_alphabot_a2a, app
+from simulator.main import _call_alphabot_a2a, app, run_simulation_async
 from simulator.portfolio import PortfolioState
 
 client = TestClient(app)
@@ -861,3 +863,65 @@ async def test_call_alphabot_a2a_rejects_second_hop_ssrf_in_agent_card(
     assert outcome["error"] is not None
     assert "metadata host" in outcome["error"]
     mock_factory.create.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("alphabot_url", "expect_accepted"),
+    [
+        pytest.param(
+            "https://alphabot-abc.a.run.app",
+            True,
+            id="configured-cloud-run-url-accepted",
+        ),
+        pytest.param(
+            "http://127.0.0.1:8081",
+            False,
+            id="loopback-rejected-on-cloud-run",
+        ),
+    ],
+)
+def test_run_simulation_cloud_run_url_policy(
+    mock_a2a_call,
+    simulation_params_factory,
+    alphabot_url: str,
+    expect_accepted: bool,
+) -> None:
+    """Under K_SERVICE, POST /run_simulation accepts configured Cloud Run URLs and rejects loopback."""
+    cloud_env = {
+        "K_SERVICE": "simulator-service",
+        "ALPHABOT_SERVICE_URL": "https://alphabot-abc.a.run.app",
+        "RISKGUARD_SERVICE_URL": "https://riskguard-abc.a.run.app",
+    }
+    form_data = {
+        key: str(value)
+        for key, value in simulation_params_factory(
+            sim_days=1,
+            alphabot_url=alphabot_url,
+            riskguard_url="https://riskguard-abc.a.run.app",
+        ).items()
+    }
+    with patch.dict(os.environ, cloud_env, clear=False):
+        resp = client.post("/run_simulation", data=form_data)
+
+    assert resp.status_code == 200
+    if expect_accepted:
+        assert "Invalid simulation parameters" not in resp.text
+        mock_a2a_call.assert_called_once()
+    else:
+        assert "Invalid simulation parameters" in resp.text
+        mock_a2a_call.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_run_simulation_async_disables_http_redirects(
+    simulation_params_factory,
+) -> None:
+    """run_simulation_async configures its httpx.AsyncClient with follow_redirects=False."""
+    with patch(
+        "simulator.main.httpx.AsyncClient",
+        wraps=httpx.AsyncClient,
+    ) as spy_async_client:
+        res = await run_simulation_async(simulation_params_factory(sim_days=0))
+
+    assert res["success"] is True
+    spy_async_client.assert_called_once_with(follow_redirects=False)

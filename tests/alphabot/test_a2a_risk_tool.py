@@ -1,5 +1,6 @@
 """Tests for the A2A Risk Check Tool."""
 
+import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -617,5 +618,32 @@ async def test_risk_tool_close_client_default() -> None:
     with patch("httpx.AsyncClient.aclose", new_callable=AsyncMock) as mock_aclose:
         tool = A2ARiskCheckTool()
         assert tool.httpx_client is not None
+        assert tool.httpx_client.follow_redirects is False
         await tool.close()
         mock_aclose.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_run_async_escapes_control_chars_in_rejected_url_log(
+    risk_check_tool: A2ARiskCheckTool,
+    tool_context: ToolContext,
+    mock_alphabot_a2a,
+    risk_check_args_factory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Rejected URLs with CRLF must be escaped in warning logs to prevent log forging."""
+    bad_url = "http://127.0.0.1:8080/\r\nFAKE_LOG_ENTRY"
+    args = risk_check_args_factory(risk_params={"riskguard_url": bad_url})
+
+    with caplog.at_level(logging.WARNING, logger="alphabot.a2a_risk_tool"):
+        event = await risk_check_tool.run_async(args=args, tool_context=tool_context)
+
+    resp = _extract_tool_response(event)
+    assert resp["approved"] is False
+    assert "Invalid RiskGuard URL" in resp["reason"]
+    warning_messages = [
+        rec.getMessage() for rec in caplog.records if rec.levelno == logging.WARNING
+    ]
+    assert len(warning_messages) == 1
+    assert "\\r\\nFAKE_LOG_ENTRY" in warning_messages[0]
+    assert "\n" not in warning_messages[0]
