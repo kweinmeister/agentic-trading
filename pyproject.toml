@@ -19,6 +19,7 @@ dependencies = [
 dev = [
   "pytest==9.2.0",
   "pytest-asyncio==1.5.0",
+  "pytest-cov>=7.1.0",
   "pytest-mock==3.17.0",
   "ruff==0.17.6",
   "ty==0.0.102",
@@ -30,6 +31,7 @@ ignore = ["BLE001", "N999"]
 [tool.pytest.ini_options]
 asyncio_mode = "strict"
 asyncio_default_fixture_loop_scope = "function"
+addopts = "--durations=10 --cov=alphabot --cov=riskguard --cov=simulator --cov=common --cov-report=term-missing"
 filterwarnings = [
     "ignore:BaseAgentConfig is deprecated:DeprecationWarning",
     "ignore:Using `httpx` with `starlette.testclient` is deprecated:starlette.exceptions.StarletteDeprecationWarning",

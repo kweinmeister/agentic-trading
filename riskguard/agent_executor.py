@@ -2,6 +2,7 @@
 
 import json
 import logging
+import uuid
 from typing import Any
 
 from a2a.helpers import get_data_parts, new_data_part
@@ -31,6 +32,11 @@ class RiskGuardAgentExecutor(AgentExecutor):
             # Other services like memory and artifact can be added if needed by the ADK agent
         )
         logger.info("RiskGuardAgentExecutor initialized with ADK Runner.")
+
+    async def close(self) -> None:
+        """Close ADK runner resources on shutdown."""
+        await self._adk_runner.close()
+        logger.info("RiskGuardAgentExecutor closed.")
 
     async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
         """Receive a trade proposal and run it through the ADK agent.
@@ -85,8 +91,11 @@ class RiskGuardAgentExecutor(AgentExecutor):
                 parts=[genai_types.Part(text=agent_input_json)],
             )
 
-            # Ensure ADK Session Exists
-            session_id_for_adk = context.context_id
+            # Use a unique ephemeral ADK session per request (RiskGuard is stateless)
+            # so concurrent requests sharing a context_id never delete each other's session.
+            session_id_for_adk = (
+                f"{context.context_id}:{context.task_id or uuid.uuid4().hex}"
+            )
             logger.info(
                 f"Task {context.task_id}: Attempting to get/create ADK session for session_id: '{session_id_for_adk}'",
             )
@@ -150,22 +159,36 @@ class RiskGuardAgentExecutor(AgentExecutor):
                 "approved": False,
                 "reason": "Agent did not produce a result.",
             }
-            async for event in self._adk_runner.run_async(
-                user_id="a2a_user",
-                session_id=context.context_id,
-                new_message=adk_content,
-            ):
-                if event.content and event.content.parts:
-                    first_part = event.content.parts[0]
-                    if (
-                        hasattr(first_part, "function_response")
-                        and first_part.function_response
-                        and first_part.function_response.name == "risk_check_result"
-                    ):
-                        response_data = first_part.function_response.response
-                        if isinstance(response_data, dict):
-                            risk_result_dict = response_data
-                            break
+            try:
+                async for event in self._adk_runner.run_async(
+                    user_id="a2a_user",
+                    session_id=session_id_for_adk,
+                    new_message=adk_content,
+                ):
+                    if event.content and event.content.parts:
+                        first_part = event.content.parts[0]
+                        if (
+                            hasattr(first_part, "function_response")
+                            and first_part.function_response
+                            and first_part.function_response.name == "risk_check_result"
+                        ):
+                            response_data = first_part.function_response.response
+                            if isinstance(response_data, dict):
+                                risk_result_dict = response_data
+                                break
+            finally:
+                # RiskGuard is stateless per request; delete the ephemeral ADK session
+                # so InMemorySessionService does not grow unboundedly.
+                try:
+                    await self._adk_runner.session_service.delete_session(
+                        app_name=self._adk_runner.app_name,
+                        user_id="a2a_user",
+                        session_id=session_id_for_adk,
+                    )
+                except Exception:
+                    logger.warning(
+                        f"Task {context.task_id}: Failed to clean up ADK session '{session_id_for_adk}'.",
+                    )
 
             # Save the result as artifact
             await updater.add_artifact(

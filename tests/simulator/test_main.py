@@ -791,3 +791,42 @@ async def test_concurrent_simulations_isolate_detailed_logs(
     assert list(global_logger.handlers) == initial_handlers
     assert global_logger.propagate is initial_propagate
     assert len(logging.Logger.manager.loggerDict) == initial_logger_count
+
+
+@pytest.mark.parametrize(
+    ("field", "bad_url"),
+    [
+        pytest.param(
+            "alphabot_url",
+            "http://metadata.google.internal/computeMetadata/v1/",
+            id="alphabot-metadata-ssrf",
+        ),
+        pytest.param(
+            "riskguard_url",
+            "http://169.254.169.254/latest/meta-data/",
+            id="riskguard-link-local-ssrf",
+        ),
+        pytest.param(
+            "alphabot_url",
+            "https://evil.example.com",
+            id="alphabot-unapproved-external-host",
+        ),
+    ],
+)
+def test_run_simulation_rejects_ssrf_urls(
+    mock_a2a_call,
+    simulation_params_factory,
+    field: str,
+    bad_url: str,
+) -> None:
+    """POST /run_simulation must reject disallowed/metadata service URLs before making A2A calls."""
+    form_data = {
+        key: str(value)
+        for key, value in simulation_params_factory(**{field: bad_url}).items()
+    }
+
+    response = client.post("/run_simulation", data=form_data)
+
+    assert response.status_code == 200
+    assert "Invalid simulation parameters" in response.text
+    mock_a2a_call.assert_not_called()

@@ -1,9 +1,10 @@
 """Tests for the RiskGuard CLI."""
 
 import os
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from click.testing import CliRunner
+from fastapi.testclient import TestClient
 
 from riskguard.__main__ import create_app
 from riskguard.__main__ import main as riskguard_main
@@ -132,3 +133,21 @@ def test_riskguard_fastapi_app_routes() -> None:
         assert "/.well-known/agent-card.json" in paths
         assert "/a2a/jsonrpc" in paths
         assert "/a2a/rest/run" in paths
+
+
+def test_riskguard_fastapi_lifespan_closes_executor() -> None:
+    """Tests that FastAPI lifespan shutdown calls agent_executor.close()."""
+    mock_card = MagicMock()
+    mock_handler = MagicMock()
+    mock_executor = MagicMock()
+    mock_executor.close = AsyncMock()
+
+    with (
+        patch("riskguard.__main__.create_agent_card_routes", return_value=[]),
+        patch("riskguard.__main__.create_jsonrpc_routes", return_value=[]),
+        patch("riskguard.__main__.create_rest_routes", return_value=[]),
+    ):
+        app = create_app(mock_card, mock_handler, agent_executor=mock_executor)
+        with TestClient(app):
+            mock_executor.close.assert_not_called()
+        mock_executor.close.assert_awaited_once()

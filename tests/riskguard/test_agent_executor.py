@@ -322,3 +322,50 @@ async def test_execute_pydantic_validation_error_sanitization(
     assert isinstance(enqueued_message, TaskStatusUpdateEvent)
     assert enqueued_message.status.state == TaskState.TASK_STATE_FAILED
     assert enqueued_message.status.message.parts[0].text == "Input validation failed."
+
+
+@pytest.mark.asyncio
+async def test_riskguard_executor_deletes_session_after_execution(
+    riskguard_message_factory,
+    mock_runner_factory,
+    event_queue,
+    adk_mock_riskguard_generator,
+) -> None:
+    """RiskGuard deletes its ephemeral ADK session after execution completes."""
+    mock_runner_instance = mock_runner_factory("riskguard.agent_executor")
+    mock_runner_instance.run_async.return_value = adk_mock_riskguard_generator(
+        result_name="risk_check_result",
+        result_data={"approved": True, "reason": "OK"},
+    )
+
+    executor = RiskGuardAgentExecutor()
+    executor._adk_runner = mock_runner_instance
+
+    await executor.execute(
+        context=RequestContext(
+            ServerCallContext(),
+            request=MessageSendParams(message=riskguard_message_factory()),
+            context_id="ephemeral-ctx-1",
+            task_id="task-1",
+        ),
+        event_queue=event_queue,
+    )
+    await get_executor_results(event_queue)
+    await event_queue.close()
+
+    sessions = await mock_runner_instance.session_service.list_sessions(
+        app_name=mock_runner_instance.app_name,
+        user_id="a2a_user",
+    )
+    assert sessions.sessions == []
+
+
+@pytest.mark.asyncio
+async def test_riskguard_executor_close_closes_runner() -> None:
+    """close() closes the underlying ADK runner."""
+    executor = RiskGuardAgentExecutor()
+    executor._adk_runner.close = AsyncMock()
+
+    await executor.close()
+
+    executor._adk_runner.close.assert_awaited_once()

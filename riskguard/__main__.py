@@ -1,6 +1,7 @@
 """Command-line interface for the RiskGuard agent."""
 
 import logging
+from contextlib import asynccontextmanager
 from urllib.parse import urlparse
 
 import click
@@ -10,7 +11,6 @@ from a2a.server.routes import (
     create_jsonrpc_routes,
     create_rest_routes,
 )
-from a2a.server.tasks import InMemoryTaskStore
 from a2a.types import (
     AgentCapabilities,
     AgentCard,
@@ -22,6 +22,7 @@ from fastapi import FastAPI
 
 import common.config as defaults
 from common.utils.agent_utils import get_service_url
+from common.utils.task_store import BoundedInMemoryTaskStore
 
 from .agent import root_agent as riskguard_adk_agent
 from .agent_executor import RiskGuardAgentExecutor  # Renamed from RiskGuardTaskManager
@@ -36,13 +37,26 @@ riskguard_default_host = parsed_default_url.hostname or "127.0.0.1"
 riskguard_default_port = parsed_default_url.port or 8080
 
 
-def create_app(agent_card, request_handler) -> FastAPI:
-    """Create the FastAPI app with mounted A2A routes."""
+def create_app(
+    agent_card,
+    request_handler,
+    agent_executor: RiskGuardAgentExecutor | None = None,
+) -> FastAPI:
+    """Create the FastAPI app with mounted A2A routes and shutdown lifecycle."""
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        try:
+            yield
+        finally:
+            if agent_executor is not None:
+                await agent_executor.close()
+
     agent_card_routes = create_agent_card_routes(agent_card)
     jsonrpc_routes = create_jsonrpc_routes(request_handler, rpc_url="/a2a/jsonrpc")
     rest_routes = create_rest_routes(request_handler, path_prefix="/a2a/rest")
 
-    app = FastAPI()
+    app = FastAPI(lifespan=lifespan)
     app.routes.extend(jsonrpc_routes)
     app.routes.extend(agent_card_routes)
     app.routes.extend(rest_routes)
@@ -120,7 +134,7 @@ def main(host: str, port: int, proxy_headers: bool) -> None:
         logger.exception("Error initializing RiskGuardAgentExecutor")
         raise
 
-    task_store = InMemoryTaskStore()
+    task_store = BoundedInMemoryTaskStore()
     request_handler = DefaultRequestHandler(
         agent_executor=agent_executor,
         task_store=task_store,
@@ -128,7 +142,7 @@ def main(host: str, port: int, proxy_headers: bool) -> None:
     )
 
     try:
-        app = create_app(agent_card, request_handler)
+        app = create_app(agent_card, request_handler, agent_executor=agent_executor)
     except Exception:
         logger.exception("Error initializing routes and FastAPI application")
         raise
