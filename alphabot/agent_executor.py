@@ -1,6 +1,8 @@
 """Agent Executor for the AlphaBot agent."""
 
+import asyncio
 import logging
+from collections import OrderedDict
 
 from a2a.helpers import get_data_parts, new_data_part
 from a2a.server.agent_execution import AgentExecutor, RequestContext
@@ -13,25 +15,41 @@ from google.adk.sessions import InMemorySessionService, Session
 from google.genai import types as genai_types
 from pydantic import ValidationError
 
-from alphabot.agent import root_agent as alphabot_adk_agent
+from alphabot.agent import AlphaBotAgent
 from common.models import AlphaBotTaskPayload, TradeOutcome, TradeStatus
 
 logger = logging.getLogger(__name__)
+
+DEFAULT_MAX_SESSIONS = 200
 
 
 class AlphaBotAgentExecutor(AgentExecutor):
     """Executes the AlphaBot ADK agent logic in response to A2A requests."""
 
-    def __init__(self) -> None:
+    def __init__(self, max_sessions: int = DEFAULT_MAX_SESSIONS) -> None:
         """Initialize the AlphaBotAgentExecutor."""
-        self._adk_agent = alphabot_adk_agent
+        if max_sessions <= 0:
+            msg = "max_sessions must be positive."
+            raise ValueError(msg)
+        self._adk_agent = AlphaBotAgent()
         self._adk_runner = Runner(
             app_name="alphabot_adk_runner",
             agent=self._adk_agent,
             session_service=InMemorySessionService(),
             memory_service=InMemoryMemoryService(),
         )
+        self._max_sessions = max_sessions
+        self._session_order: OrderedDict[str, None] = OrderedDict()
+        self._session_lock = asyncio.Lock()
         logger.info("AlphaBotAgentExecutor initialized with ADK Runner.")
+
+    async def close(self) -> None:
+        """Close owned agent tools and ADK runner resources on shutdown."""
+        try:
+            await self._adk_agent.close()
+        finally:
+            await self._adk_runner.close()
+        logger.info("AlphaBotAgentExecutor closed.")
 
     async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
         """Receive a unified task payload and run it through the ADK agent.
@@ -84,25 +102,37 @@ class AlphaBotAgentExecutor(AgentExecutor):
                 parts=[genai_types.Part(text=agent_input_json)],
             )
 
-            # Ensure ADK Session Exists
+            # Ensure ADK Session Exists (serialized to avoid concurrent create/evict races)
             session_id_for_adk = context.context_id
-            session: (
-                Session | None
-            ) = await self._adk_runner.session_service.get_session(
-                app_name=self._adk_runner.app_name,
-                user_id="a2a_user",
-                session_id=session_id_for_adk,
-            )
-            if not session:
-                session = await self._adk_runner.session_service.create_session(
+            async with self._session_lock:
+                session: (
+                    Session | None
+                ) = await self._adk_runner.session_service.get_session(
                     app_name=self._adk_runner.app_name,
                     user_id="a2a_user",
                     session_id=session_id_for_adk,
-                    state={},
                 )
-            if not session:
-                msg = "Failed to create or retrieve ADK session."
-                raise RuntimeError(msg)
+                if not session:
+                    session = await self._adk_runner.session_service.create_session(
+                        app_name=self._adk_runner.app_name,
+                        user_id="a2a_user",
+                        session_id=session_id_for_adk,
+                        state={},
+                    )
+                if not session:
+                    msg = "Failed to create or retrieve ADK session."
+                    raise RuntimeError(msg)
+
+                # Track session LRU order and evict oldest sessions beyond max_sessions
+                self._session_order[session_id_for_adk] = None
+                self._session_order.move_to_end(session_id_for_adk)
+                while len(self._session_order) > self._max_sessions:
+                    oldest_session_id, _ = self._session_order.popitem(last=False)
+                    await self._adk_runner.session_service.delete_session(
+                        app_name=self._adk_runner.app_name,
+                        user_id="a2a_user",
+                        session_id=oldest_session_id,
+                    )
 
             # 2. Process ADK Output and Wrap in a `TradeOutcome` and `Artifact`
             final_reason_text = "Reason not provided."

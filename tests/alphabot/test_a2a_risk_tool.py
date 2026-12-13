@@ -1,5 +1,6 @@
 """Tests for the A2A Risk Check Tool."""
 
+import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -118,6 +119,178 @@ async def test_run_async_approved(
 
     # Verify the payload sent to the mocked A2A client
     _verify_a2a_payload(mock_a2a_client, args)
+
+
+@pytest.fixture
+def risk_check_args_factory():
+    """Build standard A2ARiskCheckTool args with optional risk_params override."""
+
+    def _build(
+        risk_params: dict | None = None, *, include_risk_params: bool = True
+    ) -> dict:
+        args: dict = {
+            "trade_proposal": {
+                "action": "BUY",
+                "quantity": 10,
+                "price": 100.0,
+                "ticker": "TEST",
+            },
+            "portfolio_state": {
+                "cash": 10000.0,
+                "shares": 50,
+                "total_value": 15000.0,
+            },
+        }
+        if include_risk_params:
+            args["risk_params"] = risk_params
+        return args
+
+    return _build
+
+
+def _extract_tool_response(event) -> dict:
+    assert event.content is not None
+    assert event.content.parts
+    fn_resp = event.content.parts[0].function_response
+    assert fn_resp is not None
+    assert fn_resp.response is not None
+    return fn_resp.response
+
+
+@pytest.mark.asyncio
+async def test_run_async_rejects_ssrf_riskguard_url(
+    risk_check_tool: A2ARiskCheckTool,
+    tool_context: ToolContext,
+    mock_alphabot_a2a,
+    risk_check_args_factory,
+) -> None:
+    """A2ARiskCheckTool must reject metadata/unapproved RiskGuard URLs before resolving AgentCard."""
+    args = risk_check_args_factory(
+        risk_params={"riskguard_url": "http://169.254.169.254/latest/meta-data/"},
+    )
+
+    event = await risk_check_tool.run_async(args=args, tool_context=tool_context)
+
+    resp = _extract_tool_response(event)
+    assert resp["approved"] is False
+    assert "Invalid RiskGuard URL" in resp["reason"]
+    mock_alphabot_a2a["mock_resolver_instance"].get_agent_card.assert_not_called()
+
+
+@pytest.mark.parametrize("max_clients", [0, -1])
+def test_a2a_risk_tool_rejects_non_positive_max_clients(max_clients: int) -> None:
+    """max_clients must be positive."""
+    with pytest.raises(ValueError, match="max_clients must be positive"):
+        A2ARiskCheckTool(max_clients=max_clients)
+
+
+@pytest.mark.asyncio
+async def test_a2a_risk_tool_lru_client_eviction_and_close(
+    tool_context: ToolContext,
+    mock_alphabot_a2a,
+    test_agent_card: AgentCard,
+    mock_a2a_send_message_generator,
+    risk_check_args_factory,
+) -> None:
+    """Client cache evicts LRU entries beyond max_clients and clears on close()."""
+    tool = A2ARiskCheckTool(
+        risk_guard_url="http://127.0.0.1:8080",
+        max_clients=2,
+    )
+    mock_alphabot_a2a[
+        "mock_resolver_instance"
+    ].get_agent_card.return_value = test_agent_card
+    mock_a2a_client = mock_alphabot_a2a["mock_a2a_client"]
+    mock_a2a_client.send_message = MagicMock(
+        side_effect=lambda *_: mock_a2a_send_message_generator(
+            create_success_response_message({"approved": True, "reason": "OK"}),
+        )(),
+    )
+
+    # Populate 2 URLs, touch the first to refresh recency, then add a 3rd
+    await tool.run_async(
+        args=risk_check_args_factory({"riskguard_url": "http://127.0.0.1:8080"}),
+        tool_context=tool_context,
+    )
+    await tool.run_async(
+        args=risk_check_args_factory({"riskguard_url": "http://127.0.0.1:8081"}),
+        tool_context=tool_context,
+    )
+    await tool.run_async(
+        args=risk_check_args_factory({"riskguard_url": "http://127.0.0.1:8080"}),
+        tool_context=tool_context,
+    )
+    await tool.run_async(
+        args=risk_check_args_factory({"riskguard_url": "http://127.0.0.1:8082"}),
+        tool_context=tool_context,
+    )
+
+    assert list(tool._a2a_sdk_clients.keys()) == [
+        "http://127.0.0.1:8080",
+        "http://127.0.0.1:8082",
+    ]
+
+    # Replacing httpx_client clears stale cached A2A clients
+    tool.httpx_client = AsyncMock()
+    assert len(tool._a2a_sdk_clients) == 0
+
+    await tool.close()
+    assert len(tool._a2a_sdk_clients) == 0
+
+
+@pytest.mark.asyncio
+async def test_run_async_handles_none_risk_params(
+    risk_check_tool: A2ARiskCheckTool,
+    tool_context: ToolContext,
+    mock_alphabot_a2a,
+    test_agent_card: AgentCard,
+    mock_a2a_send_message_generator,
+    risk_check_args_factory,
+) -> None:
+    """Explicit risk_params=None falls back cleanly to defaults."""
+    test_agent_card.supported_interfaces[
+        0
+    ].url = f"{risk_check_tool.risk_guard_url}/a2a/jsonrpc"
+    mock_alphabot_a2a[
+        "mock_resolver_instance"
+    ].get_agent_card.return_value = test_agent_card
+    mock_alphabot_a2a["mock_a2a_client"].send_message = MagicMock(
+        side_effect=mock_a2a_send_message_generator(
+            create_success_response_message({"approved": True, "reason": "OK"}),
+        ),
+    )
+
+    event = await risk_check_tool.run_async(
+        args=risk_check_args_factory(risk_params=None),
+        tool_context=tool_context,
+    )
+
+    assert _extract_tool_response(event) == {"approved": True, "reason": "OK"}
+
+
+@pytest.mark.asyncio
+async def test_run_async_rejects_second_hop_ssrf_in_agent_card(
+    risk_check_tool: A2ARiskCheckTool,
+    tool_context: ToolContext,
+    mock_alphabot_a2a,
+    test_agent_card: AgentCard,
+    risk_check_args_factory,
+) -> None:
+    """A resolved AgentCard pointing to a metadata IP is rejected before client creation."""
+    test_agent_card.supported_interfaces[0].url = "http://169.254.169.254/a2a/jsonrpc"
+    mock_alphabot_a2a[
+        "mock_resolver_instance"
+    ].get_agent_card.return_value = test_agent_card
+
+    event = await risk_check_tool.run_async(
+        args=risk_check_args_factory(include_risk_params=False),
+        tool_context=tool_context,
+    )
+
+    resp = _extract_tool_response(event)
+    assert resp["approved"] is False
+    assert "Invalid RiskGuard URL" in resp["reason"]
+    mock_alphabot_a2a["mock_factory_instance"].create.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -445,5 +618,32 @@ async def test_risk_tool_close_client_default() -> None:
     with patch("httpx.AsyncClient.aclose", new_callable=AsyncMock) as mock_aclose:
         tool = A2ARiskCheckTool()
         assert tool.httpx_client is not None
+        assert tool.httpx_client.follow_redirects is False
         await tool.close()
         mock_aclose.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_run_async_escapes_control_chars_in_rejected_url_log(
+    risk_check_tool: A2ARiskCheckTool,
+    tool_context: ToolContext,
+    mock_alphabot_a2a,
+    risk_check_args_factory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Rejected URLs with CRLF must be escaped in warning logs to prevent log forging."""
+    bad_url = "http://127.0.0.1:8080/\r\nFAKE_LOG_ENTRY"
+    args = risk_check_args_factory(risk_params={"riskguard_url": bad_url})
+
+    with caplog.at_level(logging.WARNING, logger="alphabot.a2a_risk_tool"):
+        event = await risk_check_tool.run_async(args=args, tool_context=tool_context)
+
+    resp = _extract_tool_response(event)
+    assert resp["approved"] is False
+    assert "Invalid RiskGuard URL" in resp["reason"]
+    warning_messages = [
+        rec.getMessage() for rec in caplog.records if rec.levelno == logging.WARNING
+    ]
+    assert len(warning_messages) == 1
+    assert "\\r\\nFAKE_LOG_ENTRY" in warning_messages[0]
+    assert "\n" not in warning_messages[0]

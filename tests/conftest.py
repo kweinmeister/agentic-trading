@@ -47,7 +47,7 @@ def test_agent_card() -> AgentCard:
             AgentInterface(
                 protocol_binding="JSONRPC",
                 protocol_version="1.0",
-                url="http://test-agent.com",
+                url="http://127.0.0.1:8080",
             ),
         ],
     )

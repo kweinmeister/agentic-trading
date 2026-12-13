@@ -1,10 +1,12 @@
 """Tests for the RiskGuard CLI."""
 
 import os
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from click.testing import CliRunner
+from fastapi.testclient import TestClient
 
+from common.utils.task_store import BoundedInMemoryTaskStore
 from riskguard.__main__ import create_app
 from riskguard.__main__ import main as riskguard_main
 
@@ -132,3 +134,41 @@ def test_riskguard_fastapi_app_routes() -> None:
         assert "/.well-known/agent-card.json" in paths
         assert "/a2a/jsonrpc" in paths
         assert "/a2a/rest/run" in paths
+
+
+def test_riskguard_fastapi_lifespan_closes_executor() -> None:
+    """Tests that FastAPI lifespan shutdown calls agent_executor.close()."""
+    mock_card = MagicMock()
+    mock_handler = MagicMock()
+    mock_executor = MagicMock()
+    mock_executor.close = AsyncMock()
+
+    with (
+        patch("riskguard.__main__.create_agent_card_routes", return_value=[]),
+        patch("riskguard.__main__.create_jsonrpc_routes", return_value=[]),
+        patch("riskguard.__main__.create_rest_routes", return_value=[]),
+    ):
+        app = create_app(mock_card, mock_handler, agent_executor=mock_executor)
+        with TestClient(app):
+            mock_executor.close.assert_not_called()
+        mock_executor.close.assert_awaited_once()
+
+
+def test_riskguard_main_wires_bounded_task_store_and_executor() -> None:
+    """main() wires BoundedInMemoryTaskStore and passes agent_executor to create_app."""
+    runner = CliRunner()
+    with (
+        patch("riskguard.__main__.DefaultRequestHandler") as mock_handler,
+        patch("riskguard.__main__.create_app") as mock_create_app,
+        patch("uvicorn.Server"),
+        patch("riskguard.__main__.riskguard_adk_agent") as mock_agent,
+    ):
+        mock_agent.name = "RiskGuard Agent"
+        mock_agent.description = "A description"
+        result = runner.invoke(riskguard_main, ["--port", "8080"])
+
+        assert result.exit_code == 0
+        _, handler_kwargs = mock_handler.call_args
+        assert isinstance(handler_kwargs["task_store"], BoundedInMemoryTaskStore)
+        _, app_kwargs = mock_create_app.call_args
+        assert app_kwargs["agent_executor"] is handler_kwargs["agent_executor"]

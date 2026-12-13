@@ -39,7 +39,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from plotly.subplots import make_subplots
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 # Common project imports
 import common.config as defaults
@@ -53,6 +53,10 @@ from common.models import (
 )
 from common.models import (
     PortfolioState as CommonPortfolioState,
+)
+from common.utils.agent_utils import (
+    validate_agent_card_urls,
+    validate_service_url,
 )
 from common.utils.indicators import calculate_sma
 
@@ -391,6 +395,7 @@ async def _call_alphabot_a2a(
                 base_url=alphabot_url,
             )
             agent_card = await card_resolver.get_agent_card()
+            validate_agent_card_urls(agent_card, configured_url=alphabot_url)
             a2a_sdk_client = client_factory.create(agent_card)
             if cache is not None:
                 cache["a2a_client"] = a2a_sdk_client
@@ -550,7 +555,7 @@ async def run_simulation_async(params: dict[str, Any]) -> dict[str, Any]:
         sim_logger.info(f"Using AlphaBot Service URL: {alphabot_url}")
 
         # The A2AClient needs an httpx.AsyncClient. Manage its lifecycle.
-        async with httpx.AsyncClient() as http_client:
+        async with httpx.AsyncClient(follow_redirects=False) as http_client:
             client_factory = ClientFactory(
                 config=ClientConfig(httpx_client=http_client),
             )
@@ -900,6 +905,24 @@ class SimulationRunParams(BaseModel):
         defaults.DEFAULT_ALPHABOT_URL,
         description="URL for AlphaBot service.",
     )
+
+    @field_validator("alphabot_url")
+    @classmethod
+    def _validate_alphabot_url(cls, value: str) -> str:
+        configured = os.environ.get(
+            "ALPHABOT_SERVICE_URL",
+            defaults.DEFAULT_ALPHABOT_URL,
+        )
+        return validate_service_url(value, configured_url=configured)
+
+    @field_validator("riskguard_url")
+    @classmethod
+    def _validate_riskguard_url(cls, value: str) -> str:
+        configured = os.environ.get(
+            "RISKGUARD_SERVICE_URL",
+            defaults.DEFAULT_RISKGUARD_URL,
+        )
+        return validate_service_url(value, configured_url=configured)
 
     def to_dict(self) -> dict[str, Any]:
         """Return a dictionary representation of the model."""

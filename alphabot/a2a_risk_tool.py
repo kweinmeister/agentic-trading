@@ -3,6 +3,7 @@
 import logging
 import os
 import uuid
+from collections import OrderedDict
 from typing import Any
 
 import httpx
@@ -36,10 +37,15 @@ from common.models import (
     RiskCheckResult,
     TradeProposal,
 )
+from common.utils.agent_utils import (
+    validate_agent_card_urls,
+    validate_service_url,
+)
 
 logger = logging.getLogger(__name__)
 
 RISKGUARD_A2A_TIMEOUT_SECONDS = 10
+MAX_A2A_CLIENTS = 16
 
 
 class A2ARiskCheckTool(BaseTool):
@@ -58,6 +64,7 @@ class A2ARiskCheckTool(BaseTool):
             "httpx_client",
             httpx.AsyncClient(
                 timeout=RISKGUARD_A2A_TIMEOUT_SECONDS,
+                follow_redirects=False,
             ),
         )
         risk_guard_service_url = os.environ.get(
@@ -65,13 +72,19 @@ class A2ARiskCheckTool(BaseTool):
             DEFAULT_RISKGUARD_URL,
         )
         self.risk_guard_url = kwargs.pop("risk_guard_url", risk_guard_service_url)
-        self._a2a_sdk_clients: dict[str, Any] = {}
+        max_clients: int = kwargs.pop("max_clients", MAX_A2A_CLIENTS)
+        if max_clients <= 0:
+            msg = "max_clients must be positive."
+            raise ValueError(msg)
+        self._max_clients = max_clients
+        self._a2a_sdk_clients: OrderedDict[str, Any] = OrderedDict()
 
         # Now, kwargs only contains arguments meant for the parent class
         super().__init__(name=self.name, description=self.description, **kwargs)
 
     async def close(self) -> None:
-        """Close the httpx.AsyncClient when the tool is no longer needed."""
+        """Close the httpx.AsyncClient and clear cached A2A clients."""
+        self._a2a_sdk_clients.clear()
         if self._httpx_client:
             await self._httpx_client.aclose()
             logger.info("A2ARiskCheckTool httpx.AsyncClient closed.")
@@ -83,8 +96,9 @@ class A2ARiskCheckTool(BaseTool):
 
     @httpx_client.setter
     def httpx_client(self, client: httpx.AsyncClient) -> None:
-        """Set the internal httpx.AsyncClient."""
+        """Set the internal httpx.AsyncClient and clear stale cached clients."""
         self._httpx_client = client
+        self._a2a_sdk_clients.clear()
 
     def _get_declaration(self) -> genai_types.FunctionDeclaration:
         """Return the ADK FunctionDeclaration for this tool.
@@ -177,7 +191,7 @@ class A2ARiskCheckTool(BaseTool):
 
         trade_proposal = args.get("trade_proposal")
         portfolio_state = args.get("portfolio_state")
-        risk_params_from_args = args.get("risk_params", {})
+        risk_params_from_args = args.get("risk_params") or {}
 
         # Use risk_params from args if provided, otherwise fallback to AlphaBot's defaults
         risk_guard_target_url = risk_params_from_args.get(
@@ -240,8 +254,14 @@ class A2ARiskCheckTool(BaseTool):
         )
 
         try:
+            risk_guard_target_url = validate_service_url(
+                risk_guard_target_url,
+                configured_url=self.risk_guard_url,
+            )
             a2a_sdk_client = self._a2a_sdk_clients.get(risk_guard_target_url)
-            if not a2a_sdk_client:
+            if a2a_sdk_client is not None:
+                self._a2a_sdk_clients.move_to_end(risk_guard_target_url)
+            else:
                 client_config = ClientConfig(httpx_client=self._httpx_client)
                 client_factory = ClientFactory(config=client_config)
                 card_resolver = A2ACardResolver(
@@ -249,8 +269,14 @@ class A2ARiskCheckTool(BaseTool):
                     base_url=risk_guard_target_url,
                 )
                 agent_card = await card_resolver.get_agent_card()
+                validate_agent_card_urls(
+                    agent_card,
+                    configured_url=risk_guard_target_url,
+                )
                 a2a_sdk_client = client_factory.create(agent_card)
                 self._a2a_sdk_clients[risk_guard_target_url] = a2a_sdk_client
+                while len(self._a2a_sdk_clients) > self._max_clients:
+                    self._a2a_sdk_clients.popitem(last=False)
 
             # The new client uses a streaming response. We need to iterate.
             message_to_send = Message(
@@ -332,6 +358,11 @@ class A2ARiskCheckTool(BaseTool):
                         )
                         break
 
+        except ValueError as e:
+            logger.warning(
+                f"[{self.name} Tool ({invocation_id_short})] Rejected RiskGuard URL ({risk_guard_target_url!r}): {e}",
+            )
+            final_result_dict["reason"] = f"Invalid RiskGuard URL: {e}"
         except A2AClientTimeoutError as e:
             logger.exception(
                 f"[{self.name} Tool ({invocation_id_short})] A2A SDK Timeout error connecting to/from RiskGuard ({risk_guard_target_url})"

@@ -49,6 +49,16 @@ class AlphaBotAgent(BaseAgent):
         self.ticker = stock_ticker
         logger.debug(f"[{self.name}] Initialized with ticker: {self.ticker}")
 
+    async def close(self) -> None:
+        """Close owned tools on shutdown."""
+        if self.tools:
+            for tool in self.tools:
+                if isinstance(tool, A2ARiskCheckTool):
+                    try:
+                        await tool.close()
+                    except Exception:
+                        logger.exception("Error closing A2ARiskCheckTool")
+
     def _calculate_indicators(
         self,
         historical_prices: list[float],

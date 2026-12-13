@@ -1,11 +1,12 @@
 """Tests for the AlphaBot agent executor."""
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from a2a.helpers import get_data_parts, new_data_part
 from a2a.server.agent_execution import RequestContext
 from a2a.server.context import ServerCallContext
+from a2a.server.events import EventQueueLegacy
 from a2a.types import (
     Message,
     Role,
@@ -18,6 +19,7 @@ from a2a.types.a2a_pb2 import TaskArtifactUpdateEvent, TaskStatusUpdateEvent
 from google.adk.events import Event, EventActions
 from google.genai import types as genai_types
 
+from alphabot.a2a_risk_tool import A2ARiskCheckTool
 from alphabot.agent_executor import AlphaBotAgentExecutor
 from tests.conftest import get_executor_results
 
@@ -416,3 +418,90 @@ async def test_execute_missing_context_id_raises_value_error(
     with pytest.raises(ValueError, match="Context ID is missing, cannot execute."):
         await executor.execute(context, event_queue)
     await event_queue.close()
+
+
+@pytest.mark.parametrize("max_sessions", [0, -5])
+def test_alphabot_executor_rejects_non_positive_max_sessions(
+    max_sessions: int,
+) -> None:
+    """max_sessions must be positive."""
+    with pytest.raises(ValueError, match="max_sessions must be positive"):
+        AlphaBotAgentExecutor(max_sessions=max_sessions)
+
+
+@pytest.mark.asyncio
+async def test_alphabot_executor_evicts_oldest_session(
+    mock_runner_factory,
+    alphabot_message_factory,
+    adk_mock_alphabot_generator,
+) -> None:
+    """Creating sessions beyond max_sessions evicts the least-recently-used session."""
+    mock_runner_instance = mock_runner_factory("alphabot.agent_executor")
+    mock_runner_instance.run_async.side_effect = lambda **_: (
+        adk_mock_alphabot_generator(
+            final_state_delta={},
+            final_reason="No signal",
+        )
+    )
+
+    executor = AlphaBotAgentExecutor(max_sessions=2)
+    executor._adk_runner = mock_runner_instance
+
+    for ctx_id, task_id in [
+        ("sim-ctx-0", "task-0"),
+        ("sim-ctx-1", "task-1"),
+        # Touch sim-ctx-0 again to verify LRU (not FIFO) eviction
+        ("sim-ctx-0", "task-0b"),
+        ("sim-ctx-2", "task-2"),
+    ]:
+        q = EventQueueLegacy()
+        ctx = RequestContext(
+            ServerCallContext(),
+            request=MessageSendParams(message=alphabot_message_factory()),
+            context_id=ctx_id,
+            task_id=task_id,
+        )
+        await executor.execute(ctx, q)
+        await get_executor_results(q)
+        await q.close()
+
+    # sim-ctx-1 (least recently used) should have been evicted; sim-ctx-0 and sim-ctx-2 remain
+    assert (
+        await mock_runner_instance.session_service.get_session(
+            app_name=mock_runner_instance.app_name,
+            user_id="a2a_user",
+            session_id="sim-ctx-0",
+        )
+        is not None
+    )
+    assert (
+        await mock_runner_instance.session_service.get_session(
+            app_name=mock_runner_instance.app_name,
+            user_id="a2a_user",
+            session_id="sim-ctx-1",
+        )
+        is None
+    )
+    assert (
+        await mock_runner_instance.session_service.get_session(
+            app_name=mock_runner_instance.app_name,
+            user_id="a2a_user",
+            session_id="sim-ctx-2",
+        )
+        is not None
+    )
+
+
+@pytest.mark.asyncio
+async def test_alphabot_executor_close_closes_tool_and_runner() -> None:
+    """close() closes owned A2ARiskCheckTool and still closes runner if tool close fails."""
+    executor = AlphaBotAgentExecutor()
+    mock_tool = MagicMock(spec=A2ARiskCheckTool)
+    mock_tool.close = AsyncMock(side_effect=RuntimeError("close boom"))
+    executor._adk_agent.tools = [mock_tool]
+    executor._adk_runner.close = AsyncMock()
+
+    await executor.close()
+
+    mock_tool.close.assert_awaited_once()
+    executor._adk_runner.close.assert_awaited_once()
