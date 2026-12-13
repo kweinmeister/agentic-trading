@@ -9,8 +9,15 @@ import pytest
 from a2a.client import ClientFactory
 from a2a.helpers import new_data_part
 from a2a.types import (
+    Artifact,
     Message,
+    Part,
     Role,
+    StreamResponse,
+    Task,
+    TaskArtifactUpdateEvent,
+    TaskState,
+    TaskStatus,
 )
 from fastapi.testclient import TestClient
 
@@ -925,3 +932,172 @@ async def test_run_simulation_async_disables_http_redirects(
 
     assert res["success"] is True
     spy_async_client.assert_called_once_with(follow_redirects=False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("events", "expected_field", "expected_substring"),
+    [
+        pytest.param(
+            [
+                StreamResponse(
+                    artifact_update=TaskArtifactUpdateEvent(
+                        artifact=Artifact(
+                            artifact_id="art-rej",
+                            name="response",
+                            parts=[
+                                new_data_part(
+                                    TradeOutcome(
+                                        status=TradeStatus.REJECTED,
+                                        reason="Over limit",
+                                        trade_proposal=TradeProposal(
+                                            action="BUY",
+                                            ticker="TECH",
+                                            quantity=50,
+                                            price=100.0,
+                                        ),
+                                    ).model_dump(mode="json"),
+                                ),
+                            ],
+                        ),
+                    ),
+                ),
+            ],
+            "rejected_trade",
+            "Over limit",
+            id="artifact-update-rejected-trade",
+        ),
+        pytest.param(
+            [
+                StreamResponse(
+                    artifact_update=TaskArtifactUpdateEvent(
+                        artifact=Artifact(
+                            artifact_id="art-empty", name="response", parts=[]
+                        ),
+                    ),
+                ),
+            ],
+            "error",
+            "AlphaBot Response Format Issue or No Decision",
+            id="artifact-update-empty-parts",
+        ),
+        pytest.param(
+            [
+                StreamResponse(
+                    artifact_update=TaskArtifactUpdateEvent(
+                        artifact=Artifact(
+                            artifact_id="art-dbg", name="debug", parts=[]
+                        ),
+                    ),
+                ),
+                StreamResponse(
+                    task=Task(
+                        id="task-ok",
+                        status=TaskStatus(state=TaskState.TASK_STATE_COMPLETED),
+                        artifacts=[
+                            Artifact(
+                                artifact_id="art-task",
+                                name="response",
+                                parts=[
+                                    new_data_part(
+                                        TradeOutcome(
+                                            status=TradeStatus.APPROVED,
+                                            reason="Task approved",
+                                            trade_proposal=TradeProposal(
+                                                action="BUY",
+                                                ticker="TECH",
+                                                quantity=10,
+                                                price=100.0,
+                                            ),
+                                        ).model_dump(mode="json"),
+                                    ),
+                                ],
+                            ),
+                        ],
+                    ),
+                ),
+            ],
+            "approved_trade",
+            "Task approved",
+            id="ignored-artifact-then-task-approved",
+        ),
+        pytest.param(
+            [
+                StreamResponse(
+                    task=Task(
+                        id="task-empty",
+                        status=TaskStatus(state=TaskState.TASK_STATE_COMPLETED),
+                        artifacts=[
+                            Artifact(
+                                artifact_id="art-empty2", name="response", parts=[]
+                            )
+                        ],
+                    ),
+                ),
+            ],
+            "error",
+            "AlphaBot Response Format Issue or No Decision",
+            id="task-response-artifact-empty",
+        ),
+        pytest.param(
+            [
+                StreamResponse(
+                    task=Task(
+                        id="task-fail",
+                        status=TaskStatus(
+                            state=TaskState.TASK_STATE_FAILED,
+                            message=Message(
+                                message_id="fail-m",
+                                role=Role.ROLE_AGENT,
+                                parts=[Part(text="bad input")],
+                            ),
+                        ),
+                    ),
+                ),
+            ],
+            "error",
+            "AlphaBot task execution failed: bad input",
+            id="task-failed-with-message",
+        ),
+    ],
+)
+async def test_call_alphabot_a2a_artifact_and_task_stream_events(
+    mock_simulator_a2a,
+    test_agent_card,
+    simulation_params_factory,
+    events: list[StreamResponse],
+    expected_field: str,
+    expected_substring: str,
+) -> None:
+    """_call_alphabot_a2a handles artifact_update, task artifacts, and task failures, and caches clients."""
+    mock_simulator_a2a[
+        "mock_resolver_instance"
+    ].get_agent_card.return_value = test_agent_card
+
+    async def _stream(*_args, **_kwargs):
+        for ev in events:
+            yield ev
+
+    mock_simulator_a2a["mock_a2a_client"].send_message = _stream
+    cache: dict[str, Any] = {}
+
+    outcome = await _call_alphabot_a2a(
+        client_factory=mock_simulator_a2a["mock_factory_instance"],
+        httpx_client=AsyncMock(),
+        alphabot_url="http://127.0.0.1:8081",
+        session_id="session-stream",
+        day=1,
+        current_price=100.0,
+        historical_prices=[95.0, 100.0],
+        portfolio=PortfolioState(cash=10000.0),
+        params=simulation_params_factory(),
+        sim_logger=MagicMock(),
+        cache=cache,
+    )
+
+    assert "a2a_client" in cache
+    assert outcome[expected_field] is not None
+    if expected_field == "error":
+        assert expected_substring in outcome["error"]
+    else:
+        assert outcome["reason"] == expected_substring

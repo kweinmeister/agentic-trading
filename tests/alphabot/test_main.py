@@ -15,11 +15,11 @@ from common.utils.task_store import BoundedInMemoryTaskStore
 
 @pytest.fixture
 def mock_alphabot_routes():
-    """Patch AlphaBot A2A route factories with empty route lists for lifespan tests."""
+    """Patch shared A2A route factories with empty route lists for lifespan tests."""
     with (
-        patch("alphabot.__main__.create_agent_card_routes", return_value=[]),
-        patch("alphabot.__main__.create_jsonrpc_routes", return_value=[]),
-        patch("alphabot.__main__.create_rest_routes", return_value=[]),
+        patch("common.utils.a2a_app.create_agent_card_routes", return_value=[]),
+        patch("common.utils.a2a_app.create_jsonrpc_routes", return_value=[]),
+        patch("common.utils.a2a_app.create_rest_routes", return_value=[]),
     ):
         yield
 
@@ -118,9 +118,9 @@ def test_alphabot_fastapi_app_routes() -> None:
     mock_card.model_dump_json.return_value = "{}"
 
     with (
-        patch("alphabot.__main__.create_agent_card_routes") as mock_card_routes,
-        patch("alphabot.__main__.create_jsonrpc_routes") as mock_rpc_routes,
-        patch("alphabot.__main__.create_rest_routes") as mock_rest_routes,
+        patch("common.utils.a2a_app.create_agent_card_routes") as mock_card_routes,
+        patch("common.utils.a2a_app.create_jsonrpc_routes") as mock_rpc_routes,
+        patch("common.utils.a2a_app.create_rest_routes") as mock_rest_routes,
     ):
         from fastapi.routing import APIRoute
 

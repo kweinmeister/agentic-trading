@@ -112,9 +112,9 @@ def test_riskguard_fastapi_app_routes() -> None:
     mock_card.model_dump_json.return_value = "{}"
 
     with (
-        patch("riskguard.__main__.create_agent_card_routes") as mock_card_routes,
-        patch("riskguard.__main__.create_jsonrpc_routes") as mock_rpc_routes,
-        patch("riskguard.__main__.create_rest_routes") as mock_rest_routes,
+        patch("common.utils.a2a_app.create_agent_card_routes") as mock_card_routes,
+        patch("common.utils.a2a_app.create_jsonrpc_routes") as mock_rpc_routes,
+        patch("common.utils.a2a_app.create_rest_routes") as mock_rest_routes,
     ):
         from fastapi.routing import APIRoute
 
@@ -144,9 +144,9 @@ def test_riskguard_fastapi_lifespan_closes_executor() -> None:
     mock_executor.close = AsyncMock()
 
     with (
-        patch("riskguard.__main__.create_agent_card_routes", return_value=[]),
-        patch("riskguard.__main__.create_jsonrpc_routes", return_value=[]),
-        patch("riskguard.__main__.create_rest_routes", return_value=[]),
+        patch("common.utils.a2a_app.create_agent_card_routes", return_value=[]),
+        patch("common.utils.a2a_app.create_jsonrpc_routes", return_value=[]),
+        patch("common.utils.a2a_app.create_rest_routes", return_value=[]),
     ):
         app = create_app(mock_card, mock_handler, agent_executor=mock_executor)
         with TestClient(app):

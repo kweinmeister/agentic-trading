@@ -1,16 +1,10 @@
 """Command-line interface for the AlphaBot agent."""
 
 import logging
-from contextlib import asynccontextmanager
 from urllib.parse import urlparse
 
 import click
 from a2a.server.request_handlers import DefaultRequestHandler
-from a2a.server.routes import (
-    create_agent_card_routes,
-    create_jsonrpc_routes,
-    create_rest_routes,
-)
 from a2a.types import (
     AgentCapabilities,
     AgentCard,
@@ -18,9 +12,9 @@ from a2a.types import (
     AgentProvider,
     AgentSkill,
 )
-from fastapi import FastAPI
 
 import common.config as defaults
+from common.utils.a2a_app import create_a2a_app as create_app
 from common.utils.agent_utils import get_service_url
 from common.utils.task_store import BoundedInMemoryTaskStore
 
@@ -35,32 +29,6 @@ logger = logging.getLogger(__name__)
 parsed_default_url = urlparse(defaults.DEFAULT_ALPHABOT_URL)
 alphabot_default_host = parsed_default_url.hostname or "127.0.0.1"
 alphabot_default_port = parsed_default_url.port or 8081
-
-
-def create_app(
-    agent_card,
-    request_handler,
-    agent_executor: AlphaBotAgentExecutor | None = None,
-) -> FastAPI:
-    """Create the FastAPI app with mounted A2A routes and shutdown lifecycle."""
-
-    @asynccontextmanager
-    async def lifespan(_app: FastAPI):
-        try:
-            yield
-        finally:
-            if agent_executor is not None:
-                await agent_executor.close()
-
-    agent_card_routes = create_agent_card_routes(agent_card)
-    jsonrpc_routes = create_jsonrpc_routes(request_handler, rpc_url="/a2a/jsonrpc")
-    rest_routes = create_rest_routes(request_handler, path_prefix="/a2a/rest")
-
-    app = FastAPI(lifespan=lifespan)
-    app.routes.extend(jsonrpc_routes)
-    app.routes.extend(agent_card_routes)
-    app.routes.extend(rest_routes)
-    return app
 
 
 @click.command()

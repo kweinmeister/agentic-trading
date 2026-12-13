@@ -37,7 +37,7 @@ from common.models import (
     RiskCheckResult,
     TradeProposal,
 )
-from common.utils.agent_utils import (
+from common.utils.url_validation import (
     validate_agent_card_urls,
     validate_service_url,
 )

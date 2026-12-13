@@ -1,0 +1,45 @@
+"""Shared FastAPI application factory for A2A agent services."""
+
+from contextlib import asynccontextmanager
+from typing import Protocol
+
+from a2a.server.routes import (
+    create_agent_card_routes,
+    create_jsonrpc_routes,
+    create_rest_routes,
+)
+from fastapi import FastAPI
+
+
+class CloseableExecutor(Protocol):
+    """Protocol for A2A agent executors that expose an async close() hook."""
+
+    async def close(self) -> None:
+        """Release resources owned by the executor."""
+        ...
+
+
+def create_a2a_app(
+    agent_card,
+    request_handler,
+    agent_executor: CloseableExecutor | None = None,
+) -> FastAPI:
+    """Create a FastAPI app with mounted A2A routes and shutdown lifecycle."""
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        try:
+            yield
+        finally:
+            if agent_executor is not None:
+                await agent_executor.close()
+
+    agent_card_routes = create_agent_card_routes(agent_card)
+    jsonrpc_routes = create_jsonrpc_routes(request_handler, rpc_url="/a2a/jsonrpc")
+    rest_routes = create_rest_routes(request_handler, path_prefix="/a2a/rest")
+
+    app = FastAPI(lifespan=lifespan)
+    app.routes.extend(jsonrpc_routes)
+    app.routes.extend(agent_card_routes)
+    app.routes.extend(rest_routes)
+    return app
