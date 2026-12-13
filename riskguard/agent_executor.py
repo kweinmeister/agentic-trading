@@ -11,7 +11,7 @@ from a2a.server.events import EventQueue
 from a2a.server.tasks.task_updater import TaskUpdater
 from a2a.types import Part, Task, TaskState, TaskStatus
 from google.adk import Runner
-from google.adk.sessions import InMemorySessionService, Session
+from google.adk.sessions import InMemorySessionService
 from google.genai import types as genai_types
 
 from .agent import root_agent as riskguard_adk_agent
@@ -29,7 +29,7 @@ class RiskGuardAgentExecutor(AgentExecutor):
             app_name="riskguard_adk_runner",
             agent=self._adk_agent,
             session_service=InMemorySessionService(),
-            # Other services like memory and artifact can be added if needed by the ADK agent
+            auto_create_session=True,
         )
         logger.info("RiskGuardAgentExecutor initialized with ADK Runner.")
 
@@ -91,66 +91,12 @@ class RiskGuardAgentExecutor(AgentExecutor):
                 parts=[genai_types.Part(text=agent_input_json)],
             )
 
-            # Use a unique ephemeral ADK session per request (RiskGuard is stateless)
-            # so concurrent requests sharing a context_id never delete each other's session.
+            # Use a unique ephemeral ADK session per request (RiskGuard is stateless);
+            # Runner(auto_create_session=True) creates it on demand, and finally deletes it.
             session_id_for_adk = f"{context.context_id}:{context.task_id or 'ephemeral'}:{uuid.uuid4().hex}"
             logger.info(
-                f"Task {context.task_id}: Attempting to get/create ADK session for session_id: '{session_id_for_adk}'",
+                f"Task {context.task_id}: Running ADK with ephemeral session_id: '{session_id_for_adk}'",
             )
-
-            session: Session | None = None
-            if session_id_for_adk:
-                try:
-                    session = await self._adk_runner.session_service.get_session(
-                        app_name=self._adk_runner.app_name,
-                        user_id="a2a_user",
-                        session_id=session_id_for_adk,
-                    )
-                except Exception:
-                    logger.exception(
-                        f"Task {context.task_id}: Exception during ADK session get_session for session_id '{session_id_for_adk}'",
-                    )
-                    session = None
-
-                if not session:
-                    logger.info(
-                        f"Task {context.task_id}: ADK Session not found or failed to get for '{session_id_for_adk}'. Creating new session.",
-                    )
-                    try:
-                        session = await self._adk_runner.session_service.create_session(
-                            app_name=self._adk_runner.app_name,
-                            user_id="a2a_user",
-                            session_id=session_id_for_adk,
-                            state={},
-                        )
-                        if session:
-                            logger.info(
-                                f"Task {context.task_id}: Successfully created ADK session '{session.id if hasattr(session, 'id') else 'ID_NOT_FOUND'}'.",
-                            )
-                        else:
-                            logger.error(
-                                f"Task {context.task_id}: ADK InMemorySessionService.create_session returned None for session_id '{session_id_for_adk}'.",
-                            )
-                    except Exception:
-                        logger.exception(
-                            f"Task {context.task_id}: Exception during ADK session create_session for session_id '{session_id_for_adk}'",
-                        )
-                        session = None
-                else:
-                    logger.info(
-                        f"Task {context.task_id}: Found existing ADK session '{session.id if hasattr(session, 'id') else 'ID_NOT_FOUND'}'.",
-                    )
-            else:
-                logger.error(
-                    f"Task {context.task_id}: ADK session_id (context.context_id) is None or empty. Cannot initialize ADK session.",
-                )
-
-            if not session:
-                error_message_text = f"Failed to establish ADK session. session_id was '{session_id_for_adk}'."
-                logger.error(
-                    f"Task {context.task_id}: {error_message_text} Cannot proceed with ADK run.",
-                )
-                raise ConnectionError(error_message_text)
 
             # Core ADK logic execution
             risk_result_dict: dict[str, Any] = {

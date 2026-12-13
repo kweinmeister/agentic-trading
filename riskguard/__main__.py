@@ -72,7 +72,7 @@ def main(host: str, port: int, proxy_headers: bool) -> None:
                     name="Check Trade Risk",
                     description="Validates if a proposed trade meets risk criteria.",
                     examples=["Check if buying 100 TECH_STOCK at $150 is allowed."],
-                    tags=[],
+                    tags=["trading", "risk"],
                 ),
             ],
             default_input_modes=["data"],

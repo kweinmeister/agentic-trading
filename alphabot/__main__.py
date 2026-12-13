@@ -75,7 +75,7 @@ def main(host: str, port: int, proxy_headers: bool) -> None:
                     examples=[
                         "Given market data and portfolio, what trade should I make?",
                     ],
-                    tags=[],
+                    tags=["trading", "signals"],
                 ),
             ],
             default_input_modes=["data"],

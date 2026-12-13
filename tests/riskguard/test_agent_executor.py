@@ -7,13 +7,12 @@ import pytest
 from a2a.helpers import get_data_parts, new_data_part
 from a2a.server.agent_execution import RequestContext
 from a2a.server.context import ServerCallContext
-from a2a.server.events import EventQueueLegacy
 from a2a.types import Message, Role, TaskState
 from a2a.types import SendMessageRequest as MessageSendParams
 from a2a.types.a2a_pb2 import TaskArtifactUpdateEvent, TaskStatusUpdateEvent
 
 from riskguard.agent_executor import RiskGuardAgentExecutor
-from tests.conftest import get_executor_results
+from tests.conftest import RecordingEventQueue, get_executor_results
 
 
 @pytest.mark.asyncio
@@ -167,84 +166,10 @@ async def test_execute_adk_runner_exception(
     )
 
 
-@pytest.mark.asyncio
-async def test_execute_session_continuity(
-    riskguard_message_factory,
-    mock_runner_factory,
-    event_queue,
-    adk_session,
-    adk_mock_riskguard_generator,
-) -> None:
-    """Test that RiskGuard reuses an existing session if present."""
-    mock_runner_instance = mock_runner_factory("riskguard.agent_executor")
-    request_message = riskguard_message_factory()
-
-    mock_runner_instance.session_service.get_session = AsyncMock(
-        return_value=adk_session,
-    )
-    mock_runner_instance.session_service.create_session = AsyncMock()
-    mock_runner_instance.run_async.return_value = adk_mock_riskguard_generator(
-        result_name="risk_check_result",
-        result_data={"approved": True, "reason": "Session test"},
-    )
-
+def test_riskguard_executor_enables_auto_create_session() -> None:
+    """RiskGuard configures ADK Runner with auto_create_session=True for stateless requests."""
     executor = RiskGuardAgentExecutor()
-    executor._adk_runner = mock_runner_instance
-    await executor.execute(
-        context=RequestContext(
-            ServerCallContext(),
-            request=MessageSendParams(message=request_message),
-            context_id="test-existing-session-456",
-            task_id="test-task-123",
-        ),
-        event_queue=event_queue,
-    )
-
-    mock_runner_instance.session_service.get_session.assert_called_once()
-    mock_runner_instance.session_service.create_session.assert_not_called()
-    await get_executor_results(event_queue)
-    await event_queue.close()
-
-
-@pytest.mark.asyncio
-async def test_execute_get_session_exception_fallback(
-    riskguard_message_factory,
-    mock_runner_factory,
-    event_queue,
-    adk_session,
-    adk_mock_riskguard_generator,
-) -> None:
-    """Test that if get_session raises an exception, the executor falls back to create_session."""
-    mock_runner_instance = mock_runner_factory("riskguard.agent_executor")
-    request_message = riskguard_message_factory()
-
-    mock_runner_instance.session_service.get_session = AsyncMock(
-        side_effect=Exception("DB Connection Error"),
-    )
-    mock_runner_instance.session_service.create_session = AsyncMock(
-        return_value=adk_session,
-    )
-    mock_runner_instance.run_async.return_value = adk_mock_riskguard_generator(
-        result_name="risk_check_result",
-        result_data={"approved": True, "reason": "Fallback test"},
-    )
-
-    executor = RiskGuardAgentExecutor()
-    executor._adk_runner = mock_runner_instance
-    await executor.execute(
-        context=RequestContext(
-            ServerCallContext(),
-            request=MessageSendParams(message=request_message),
-            context_id="test-existing-session-456",
-            task_id="test-task-123",
-        ),
-        event_queue=event_queue,
-    )
-
-    mock_runner_instance.session_service.get_session.assert_called_once()
-    mock_runner_instance.session_service.create_session.assert_called_once()
-    await get_executor_results(event_queue)
-    await event_queue.close()
+    assert executor._adk_runner.auto_create_session is True
 
 
 @pytest.mark.asyncio
@@ -482,7 +407,7 @@ async def test_riskguard_executor_concurrent_same_context_and_task_id(
     executor = RiskGuardAgentExecutor()
     executor._adk_runner = mock_runner_instance
 
-    q1, q2 = EventQueueLegacy(), EventQueueLegacy()
+    q1, q2 = RecordingEventQueue(), RecordingEventQueue()
     ctx1 = _make_request_context(
         riskguard_message_factory(),
         context_id="shared-ctx",

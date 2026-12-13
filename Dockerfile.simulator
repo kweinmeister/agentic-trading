@@ -25,6 +25,7 @@ FROM python:3.14-slim AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    OTEL_INSTRUMENTATION_A2A_SDK_ENABLED=false \
     PATH="/app/.venv/bin:$PATH"
 
 RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin appuser
