@@ -21,6 +21,7 @@ concurrency:
 
 jobs:
   antigravity-review:
+    name: 'Antigravity PR Review'
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.pull_request.head.repo.full_name == github.repository &&
@@ -30,16 +31,16 @@ jobs:
 
     permissions:
       contents: 'read'
-      pull-requests: 'write'
+      pull-requests: 'write' # post PR review comments
 
     steps:
       - name: 'Checkout Repository'
-        uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # ratchet:actions/checkout@v7.0.1
+        uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
         with:
           persist-credentials: false
 
       - name: 'Run Antigravity PR Review'
-        uses: 'rsamborski/run-agy-sdk@a7398874f30f9605afcc8a031145ca45bc76166d' # ratchet:rsamborski/run-agy-sdk@main
+        uses: 'rsamborski/run-agy-sdk@a7398874f30f9605afcc8a031145ca45bc76166d' # main
         id: 'agy_pr_review'
         with:
           api-key: '${{ secrets.GEMINI_API_KEY }}'
