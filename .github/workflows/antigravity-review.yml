@@ -31,7 +31,7 @@ jobs:
 
     permissions:
       contents: 'read'
-      pull-requests: 'write'
+      pull-requests: 'write' # post PR review comments
 
     steps:
       - name: 'Checkout Repository'
